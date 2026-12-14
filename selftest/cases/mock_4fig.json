@@ -1,0 +1,128 @@
+{
+  "case_id": "g01-mock-4fig",
+  "task": "series_unify",
+  "canvas": {
+    "width_px": 1280,
+    "height_px": 760,
+    "orientation": "landscape"
+  },
+  "figures": [
+    {
+      "figure_id": "fig_a",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "a1", "object_id": "molecule", "label": "Ligand"},
+            {"node_id": "a2", "object_id": "cell", "label": "Receptor+ cell"}
+          ],
+          "arrows": [{"from": "a1", "to": "a2", "relation": "bind"}]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {"node_id": "a3", "object_id": "cell", "label": "Receptor+ cell"},
+            {"node_id": "a4", "object_id": "process", "label": "Signalling"}
+          ],
+          "arrows": [{"from": "a3", "to": "a4", "relation": "activate"}]
+        },
+        {
+          "panel_id": "c",
+          "nodes": [
+            {"node_id": "a5", "object_id": "data", "label": "p-ERK level"}
+          ],
+          "arrows": []
+        }
+      ]
+    },
+    {
+      "figure_id": "fig_b",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "b1", "object_id": "tissue", "label": "Tumour section"},
+            {"node_id": "b2", "object_id": "process", "label": "Staining"}
+          ],
+          "arrows": [{"from": "b1", "to": "b2", "relation": "process"}]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {"node_id": "b3", "object_id": "device", "label": "Slide scanner"},
+            {"node_id": "b4", "object_id": "data", "label": "Tile images"}
+          ],
+          "arrows": [{"from": "b3", "to": "b4", "relation": "output"}]
+        }
+      ]
+    },
+    {
+      "figure_id": "fig_c",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "c1", "object_id": "cell", "label": "CD8+ T cell"},
+            {"node_id": "c2", "object_id": "cell_cluster", "label": "Tumour nest"}
+          ],
+          "arrows": [{"from": "c1", "to": "c2", "relation": "infiltrate"}]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {"node_id": "c3", "object_id": "cell_cluster", "label": "Tumour nest"},
+            {"node_id": "c4", "object_id": "process", "label": "Apoptosis"}
+          ],
+          "arrows": [{"from": "c3", "to": "c4", "relation": "induce"}]
+        },
+        {
+          "panel_id": "c",
+          "nodes": [
+            {"node_id": "c5", "object_id": "data", "label": "Caspase-3 signal"},
+            {"node_id": "c6", "object_id": "data", "label": "Cleaved PARP"}
+          ],
+          "arrows": [{"from": "c5", "to": "c6", "relation": "correlate"}]
+        }
+      ]
+    },
+    {
+      "figure_id": "fig_d",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "d1", "object_id": "tissue", "label": "Patient cohort"},
+            {"node_id": "d2", "object_id": "process", "label": "Stratification"},
+            {"node_id": "d3", "object_id": "data", "label": "Survival curve"}
+          ],
+          "arrows": [
+            {"from": "d1", "to": "d2", "relation": "input"},
+            {"from": "d2", "to": "d3", "relation": "analyse"}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {"asset_id": "A_CELL", "object_id": "cell", "symbol": "cell", "count": 3, "role": "single cell", "source": "package symbol library"},
+    {"asset_id": "A_CLUSTER", "object_id": "cell_cluster", "symbol": "cell_cluster", "count": 2, "role": "cell nest", "source": "package symbol library"},
+    {"asset_id": "A_MOL", "object_id": "molecule", "symbol": "molecule", "count": 1, "role": "small molecule ligand", "source": "package symbol library"},
+    {"asset_id": "A_TISSUE", "object_id": "tissue", "symbol": "tissue", "count": 2, "role": "tissue block", "source": "package symbol library"},
+    {"asset_id": "A_DEVICE", "object_id": "device", "symbol": "device", "count": 1, "role": "scanner", "source": "package symbol library"},
+    {"asset_id": "A_DATA", "object_id": "data", "symbol": "data", "count": 5, "role": "measurement panel", "source": "package symbol library"},
+    {"asset_id": "A_PROC", "object_id": "process", "symbol": "process", "count": 4, "role": "processing step", "source": "package symbol library"}
+  ],
+  "style_ref": {
+    "palette_variant": "color"
+  },
+  "output_contract": {
+    "figure_a_svg": {"type": "path", "value": "figures/fig_a.svg"},
+    "figure_a_png": {"type": "path", "value": "figures/fig_a.png"},
+    "figure_b_svg": {"type": "path", "value": "figures/fig_b.svg"},
+    "figure_b_png": {"type": "path", "value": "figures/fig_b.png"},
+    "figure_c_svg": {"type": "path", "value": "figures/fig_c.svg"},
+    "figure_c_png": {"type": "path", "value": "figures/fig_c.png"},
+    "figure_d_svg": {"type": "path", "value": "figures/fig_d.svg"},
+    "figure_d_png": {"type": "path", "value": "figures/fig_d.png"}
+  }
+}

@@ -1,0 +1,5 @@
+# Fixture runtime manifest: declares a runnable command under a generator key so the
+# capability probe has something real to discover. The command is a Python fixture,
+# not an image model -- see selftest/fixture_generator.py.
+image_generator: python
+image_generator_note: fixture only, no model weights involved

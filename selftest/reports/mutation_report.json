@@ -1,0 +1,86 @@
+{
+  "case": "selftest/cases/mock_4fig.json",
+  "results": [
+    {
+      "id": "baseline",
+      "mutation": "none",
+      "status": "pass",
+      "failed": [],
+      "expected": "pass"
+    },
+    {
+      "id": "M1_stroke_drift",
+      "figure": "fig_b",
+      "mutation": "set stroke-width=1.6 on 4 node rect(s)",
+      "status": "fail",
+      "failed": [
+        "figure:fig_b/stroke_widths",
+        "series/object:data/stroke_width",
+        "series/object:process/stroke_width",
+        "series/object:tissue/stroke_width",
+        "global/stroke_width_set"
+      ],
+      "expected_prefix": "series/object:",
+      "caught": [
+        "series/object:data/stroke_width",
+        "series/object:process/stroke_width",
+        "series/object:tissue/stroke_width"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "id": "M2_near_colour_fill",
+      "figure": "fig_c",
+      "mutation": "set fill=#EAF1F7 on node c1 (1 rect)",
+      "status": "fail",
+      "failed": [
+        "figure:fig_c/palette",
+        "series/object:cell/fill",
+        "global/palette_object_map"
+      ],
+      "expected_prefix": "series/object:",
+      "caught": [
+        "series/object:cell/fill"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "id": "M3_object_swap",
+      "figure": "fig_a",
+      "mutation": "swapped data-object-id of a1 and a2, symbols untouched",
+      "status": "fail",
+      "failed": [
+        "series/object:cell/symbols",
+        "ids/node_object_map"
+      ],
+      "expected_prefix": "ids/",
+      "caught": [
+        "ids/node_object_map"
+      ],
+      "verdict": "pass"
+    },
+    {
+      "id": "M4_font_size_drift",
+      "figure": "fig_b",
+      "mutation": "set font-size=14.4 on 4 label(s)",
+      "status": "fail",
+      "failed": [
+        "series/object:data/font_size",
+        "series/object:process/font_size",
+        "series/object:tissue/font_size",
+        "global/font_size_set"
+      ],
+      "expected_prefix": "series/object:",
+      "caught": [
+        "series/object:data/font_size",
+        "series/object:process/font_size",
+        "series/object:tissue/font_size"
+      ],
+      "verdict": "pass"
+    }
+  ],
+  "summary": {
+    "mutations": 4,
+    "status": "pass"
+  }
+}

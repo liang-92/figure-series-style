@@ -1,0 +1,147 @@
+{
+  "case_id": "g01-series-add-4th",
+  "task": "series_unify",
+  "canvas": {
+    "width_px": 1280,
+    "height_px": 760,
+    "orientation": "landscape"
+  },
+  "figures": [
+    {
+      "figure_id": "fig_e",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {
+              "node_id": "b1",
+              "object_id": "tissue",
+              "label": "Tumour section"
+            },
+            {
+              "node_id": "b2",
+              "object_id": "process",
+              "label": "Staining"
+            },
+            {
+              "node_id": "e9",
+              "object_id": "reagent",
+              "label": "Exosome tracer"
+            }
+          ],
+          "arrows": [
+            {
+              "from": "b1",
+              "to": "b2",
+              "relation": "process"
+            },
+            {
+              "from": "b1",
+              "to": "e9",
+              "relation": "bind"
+            }
+          ]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {
+              "node_id": "b3",
+              "object_id": "device",
+              "label": "Slide scanner"
+            },
+            {
+              "node_id": "b4",
+              "object_id": "data",
+              "label": "Tile images"
+            }
+          ],
+          "arrows": [
+            {
+              "from": "b3",
+              "to": "b4",
+              "relation": "output"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "asset_id": "A_CELL",
+      "object_id": "cell",
+      "symbol": "cell",
+      "count": 0,
+      "role": "single cell",
+      "source": "package symbol library"
+    },
+    {
+      "asset_id": "A_CLUSTER",
+      "object_id": "cell_cluster",
+      "symbol": "cell_cluster",
+      "count": 0,
+      "role": "cell nest",
+      "source": "package symbol library"
+    },
+    {
+      "asset_id": "A_MOL",
+      "object_id": "molecule",
+      "symbol": "molecule",
+      "count": 0,
+      "role": "small molecule ligand",
+      "source": "package symbol library"
+    },
+    {
+      "asset_id": "A_TISSUE",
+      "object_id": "tissue",
+      "symbol": "tissue",
+      "count": 1,
+      "role": "tissue block",
+      "source": "package symbol library"
+    },
+    {
+      "asset_id": "A_DEVICE",
+      "object_id": "device",
+      "symbol": "device",
+      "count": 1,
+      "role": "scanner",
+      "source": "package symbol library"
+    },
+    {
+      "asset_id": "A_DATA",
+      "object_id": "data",
+      "symbol": "data",
+      "count": 1,
+      "role": "measurement panel",
+      "source": "package symbol library"
+    },
+    {
+      "asset_id": "A_PROC",
+      "object_id": "process",
+      "symbol": "process",
+      "count": 1,
+      "role": "processing step",
+      "source": "package symbol library"
+    },
+    {
+      "object_id": "reagent",
+      "symbol": "molecule",
+      "role": "labelled tracer",
+      "source": "new in this figure",
+      "new": true,
+      "count": 1
+    }
+  ],
+  "style_ref": {
+    "palette_variant": "color"
+  },
+  "output_contract": {
+    "required_fields": {
+      "case_id": "string",
+      "figures": "list",
+      "dimensions": "object",
+      "limits": "list"
+    }
+  }
+}

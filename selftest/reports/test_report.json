@@ -1,0 +1,197 @@
+{
+  "negative_cases": [
+    {
+      "case": "negative_missing_asset.json",
+      "expected": "asset",
+      "raised": "object 'undeclared_object' is drawn but not declared in assets",
+      "status": "pass"
+    },
+    {
+      "case": "negative_duplicate_node.json",
+      "expected": "duplicate node_id",
+      "raised": "selftest/cases/negative\\negative_duplicate_node.json/fig_1/a: duplicate node_id",
+      "status": "pass"
+    }
+  ],
+  "package": "figure-series-style",
+  "positive_cases": [
+    {
+      "case_id": "g01-mock-2fig",
+      "deterministic": true,
+      "figures": 2,
+      "runs": [
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 1,
+          "svg_hashes": {
+            "fig_1": "8e4762566c4a27bd50796063a8d3dc9db91d04574681a55b02ad9362b7b991d2",
+            "fig_2": "9c00a6b9ef875a89756f0189e0b6bc3fd4b5a79eaacfe12d0b2967b3ac566fcb"
+          }
+        },
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 2,
+          "svg_hashes": {
+            "fig_1": "8e4762566c4a27bd50796063a8d3dc9db91d04574681a55b02ad9362b7b991d2",
+            "fig_2": "9c00a6b9ef875a89756f0189e0b6bc3fd4b5a79eaacfe12d0b2967b3ac566fcb"
+          }
+        },
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 3,
+          "svg_hashes": {
+            "fig_1": "8e4762566c4a27bd50796063a8d3dc9db91d04574681a55b02ad9362b7b991d2",
+            "fig_2": "9c00a6b9ef875a89756f0189e0b6bc3fd4b5a79eaacfe12d0b2967b3ac566fcb"
+          }
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "case_id": "g01-mock-4fig",
+      "deterministic": true,
+      "figures": 4,
+      "runs": [
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 1,
+          "svg_hashes": {
+            "fig_a": "b2ddbb156d51ac8363379f6e82963560c2bb16ef93fa4ef407c9aa2ccf34b295",
+            "fig_b": "c01a40c9c1f13f279a66dc0ace5d916af331634a051ea3f5f9e5d29219908027",
+            "fig_c": "178ebf975138ca80ed18bd7a8a1f1a618860674e42d007afdf47f5a74ec49661",
+            "fig_d": "db7b03ad36d32538734e9f3940928bf899ec50318aff2ec28e91b08b560b2af5"
+          }
+        },
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 2,
+          "svg_hashes": {
+            "fig_a": "b2ddbb156d51ac8363379f6e82963560c2bb16ef93fa4ef407c9aa2ccf34b295",
+            "fig_b": "c01a40c9c1f13f279a66dc0ace5d916af331634a051ea3f5f9e5d29219908027",
+            "fig_c": "178ebf975138ca80ed18bd7a8a1f1a618860674e42d007afdf47f5a74ec49661",
+            "fig_d": "db7b03ad36d32538734e9f3940928bf899ec50318aff2ec28e91b08b560b2af5"
+          }
+        },
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 3,
+          "svg_hashes": {
+            "fig_a": "b2ddbb156d51ac8363379f6e82963560c2bb16ef93fa4ef407c9aa2ccf34b295",
+            "fig_b": "c01a40c9c1f13f279a66dc0ace5d916af331634a051ea3f5f9e5d29219908027",
+            "fig_c": "178ebf975138ca80ed18bd7a8a1f1a618860674e42d007afdf47f5a74ec49661",
+            "fig_d": "db7b03ad36d32538734e9f3940928bf899ec50318aff2ec28e91b08b560b2af5"
+          }
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "case_id": "g01-mock-long-label",
+      "deterministic": true,
+      "figures": 1,
+      "runs": [
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 1,
+          "svg_hashes": {
+            "fig_long": "58ce9869e0024f9b4db751730770411c0dce0a5834f00540793ea8458f3b45d5"
+          }
+        },
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 2,
+          "svg_hashes": {
+            "fig_long": "58ce9869e0024f9b4db751730770411c0dce0a5834f00540793ea8458f3b45d5"
+          }
+        },
+        {
+          "contract": "pass",
+          "dimensions": {
+            "delivery_compliance": "pass",
+            "objects_and_assets": "pass",
+            "structure_preserved": "pass",
+            "style_consistency": "pass"
+          },
+          "failed_checks": [],
+          "limits": [],
+          "run": 3,
+          "svg_hashes": {
+            "fig_long": "58ce9869e0024f9b4db751730770411c0dce0a5834f00540793ea8458f3b45d5"
+          }
+        }
+      ],
+      "status": "pass"
+    }
+  ],
+  "runs_per_case": 3,
+  "summary": {
+    "cases": 3,
+    "deterministic": true,
+    "runs": 9,
+    "status": "pass"
+  }
+}

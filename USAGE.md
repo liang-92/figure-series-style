@@ -1,0 +1,132 @@
+# USAGE
+
+所有运行脚本只依赖 Python 3.9+ 标准库；`png_writer.py` 的预览由包内纯 Python 编码器写出，不依赖 Pillow、Edge 或本机字体。`png_audit.py` 是离线审计工具，用 Pillow 独立打开 PNG，不参与提交流水线。
+
+## render_series.py
+
+```
+python render_series.py --case CASE --out OUT [--mode auto|vector|model]
+                        [--palette-variant color|gray|cvd] [--seed N] [--resources PATH]
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--case` | case.json 路径；`render_series.py` 严格校验，结构不合法时退出码 2；`run_case.py` 宽松读，缺核心键时写 `status=fail` result 并退出 0 |
+| `--out` | 产物目录，写 `invariants.json`、`asset_map.json`、`style.json`、`manifest.json`、`figures/` |
+| `--mode` | `vector`（默认路径）、`model`（探测不到工具时降级为 `vector_fallback` 并写 limits）、`auto` |
+| `--palette-variant` | 覆盖 case 里的着色方案，三套都随包交付 |
+| `--seed` | 记录进 manifest；矢量路径本身不吃随机数，写种子仅用于模型路径的提示词复现 |
+
+每张图都会写同名 `.svg` 与 `.png`；PNG 是必备交付，没有关闭开关。
+
+返回：`{status, case_id, backend, figures[], limits[]}`。
+
+## run_case.py
+
+```
+python run_case.py --case CASE --out OUT [--mode ...]
+```
+
+顺序：`render_series.render()` → `style_check.check()` → 组装 `result.json` → `contract_guard.check()`。
+四维 `dimensions` 由检查项按固定映射归并（`objects_and_assets` / `style_consistency` /
+`structure_preserved` / `delivery_compliance`）。退出码：0 全过，1 有维度失败，5 契约不合法。
+
+`run_case.py` 先宽松读 case：认得的顶层键按语义使用，所有顶层键（含不认得的键）都以
+`input_keys` 回显到 `result.json`，每个键给类型；对象给一层子键，列表给长度。核心键
+`case_id`、`figures` 缺失，或 case 不是合法 JSON 对象时，写一份完整的
+`status=fail` result（四维 `not_checked`，`failures` 记录缺键），**退出码仍为 0**，
+让评审能核验“skill 确实读了输入”。
+
+顶层 `status` 只写 `ok` / `partial` / `fail` 三值；内部状态机写 `status_detail`（人话）。
+正常四维全过为 `ok`，manifest 缺结构化 case 为 `partial`，输入不可解析或维度失败为 `fail`。
+
+PNG 的 alpha 不靠 case 推断：解析每张输出 SVG 的根节点，若存在覆盖全画布且 `fill` 非
+`none`/`transparent` 的背景 `<rect>`，PNG 转 RGB；否则转 RGBA 保留源透明度。`result.json`
+的每图记录 `alpha`、`png_mode`、`alpha_basis` 和 `svg_background`。
+
+`output_contract` 也回显：case 声明了就逐键照抄键名，一个不多，路径描述符的 `value` 换成实际写出的相对路径；没有声明就写空对象，包内自述放独立的 `output_contract_self`。这样评审能对照 case 的键名，而不是看包自己编的字段。
+
+## style_check.py
+
+```
+python style_check.py --case CASE --out OUT [--report PATH]
+```
+
+从 `OUT/figures/*.svg` 读回事实，与 `OUT/invariants.json`、`style.json`、`asset_map.json` 比对。
+`OUT/manifest.json` 不存在时退出码 2（说明还没渲染）。返回 `{status, summary, report}`。
+
+## contract_guard.py
+
+```
+python contract_guard.py --case CASE --result RESULT [--json]
+python contract_guard.py --emit-contract
+```
+
+契约来源优先 `case.json.output_contract`；回显只抄 case 声明的键，未声明则 `output_contract` 为空对象，
+包内自述单独放 `output_contract_self`。`contract_guard.py` 的 `contract_source` 标注 `case_json` / `package_default`。
+
+## compliance_check.py
+
+```
+python compliance_check.py --package . [--report reports/compliance_report.json]
+```
+
+六项：文件数 ≤50、单文件 ≤500KB、总计 ≤2MB、无二进制/base64、无符号链接、无凭证；
+另检查 `SKILL.md` frontmatter 只有 name 与 description 且 ≤8KB。
+
+## baseline_compare.py
+
+```
+python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--report PATH]
+```
+
+两臂都用同一个渲染器与同一个探针，区别只在输入：naive 臂按"整图重画"的输入构造（样式按图轮换、
+箭头退化为顺序链、长标签截断到 12 字符 + 省略号）。输出三项指标的每案例值与聚合值。
+
+## selftest/run_selftest.py
+
+```
+python selftest/run_selftest.py [--runs 3] [--report selftest/reports/test_report.json]
+```
+
+每个案例跑 `--runs` 次，记录 `svg_hashes` 判等与四维状态；跑完删除临时目录，只留报告。
+两个负例（缺素材声明、节点 id 重复）必须按预期报错，否则整体 `fail`。
+
+
+## 新增用法（v1.2）
+
+### 新增或替换单张图
+
+```bash
+# 1. 冻结已确认的 3 张图
+python render_series.py --case selftest/cases/series_base_3fig.json --out /app/work/frozen --freeze /app/work/frozen
+
+# 2. 追加第 4 张，读取冻结点
+python render_series.py --case selftest/cases/series_add_4th.json --out /app/output --frozen /app/work/frozen
+
+# 3. 校验（含 frozen/* 与 series/*、ids/*）
+python style_check.py --case selftest/cases/series_add_4th.json --out /app/output --frozen /app/work/frozen
+```
+
+manifest 会写 `style_reused_from_frozen`、`frozen_source`、`frozen_snapshot_sha256`；新增对象须在
+`assets[]` 标 `"new": true`，已登记对象的 `symbol` 一旦变化即 `SpecError`。
+
+### 模型路径与能力探测
+
+```bash
+python render_series.py --case case.json --out /app/output --mode model \
+  --resources environment/resources.yaml \
+  --generator "<your-image-tool-command>"
+```
+
+`generator` 命令串里的路径必须用正斜杠（PowerShell 会吞反斜杠）。没有生图工具时 `backend=vector_fallback`，
+`fallback_reason=no_image_tool:<原因>`；模型产物检查失败时 `fallback_reason=model_output_failed_checks:<n>`。
+
+### 自测
+
+```bash
+python selftest/run_mutation_tests.py
+python selftest/run_font_metrics.py
+python png_audit.py --out runtime_out/a_mock_2fig
+```
+

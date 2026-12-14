@@ -1,0 +1,204 @@
+{
+  "case_id": "g01-mock-disjoint",
+  "task": "series_unify",
+  "canvas": {
+    "width_px": 1180,
+    "height_px": 660,
+    "orientation": "landscape"
+  },
+  "figures": [
+    {
+      "figure_id": "fig_1",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {
+              "node_id": "n1",
+              "object_id": "cell",
+              "label": "Tumor cell",
+              "level": 0
+            },
+            {
+              "node_id": "n2",
+              "object_id": "device",
+              "label": "Sequencer",
+              "level": 1
+            }
+          ],
+          "arrows": [
+            {
+              "from": "n1",
+              "to": "n2",
+              "relation": "sample"
+            }
+          ]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {
+              "node_id": "n3",
+              "object_id": "cell",
+              "label": "Tumor cell",
+              "level": 0
+            },
+            {
+              "node_id": "n4",
+              "object_id": "data",
+              "label": "Read counts",
+              "level": 1
+            }
+          ],
+          "arrows": [
+            {
+              "from": "n3",
+              "to": "n4",
+              "relation": "measure"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "figure_id": "fig_2",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {
+              "node_id": "m1",
+              "object_id": "molecule",
+              "label": "Drug X",
+              "level": 0
+            },
+            {
+              "node_id": "m2",
+              "object_id": "cell_cluster",
+              "label": "Target tissue",
+              "level": 1
+            }
+          ],
+          "arrows": [
+            {
+              "from": "m1",
+              "to": "m2",
+              "relation": "inhibit"
+            }
+          ]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {
+              "node_id": "m3",
+              "object_id": "cell_cluster",
+              "label": "Tumor tissue",
+              "level": 0
+            },
+            {
+              "node_id": "m4",
+              "object_id": "process",
+              "label": "Apoptosis",
+              "level": 1
+            }
+          ],
+          "arrows": [
+            {
+              "from": "m3",
+              "to": "m4",
+              "relation": "induce"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "asset_id": "A_CELL",
+      "object_id": "cell",
+      "kind": "cell",
+      "symbol": "cell",
+      "count": 2,
+      "role": "single tumour cell",
+      "source": "package symbol library",
+      "allowed_variants": [
+        "size",
+        "rotation"
+      ]
+    },
+    {
+      "asset_id": "A_DEVICE",
+      "object_id": "device",
+      "kind": "device",
+      "symbol": "device",
+      "count": 1,
+      "role": "sequencing instrument",
+      "allowed_variants": [
+        "size"
+      ]
+    },
+    {
+      "asset_id": "A_DATA",
+      "object_id": "data",
+      "kind": "data",
+      "symbol": "data",
+      "count": 1,
+      "role": "read count table",
+      "allowed_variants": [
+        "size"
+      ]
+    },
+    {
+      "asset_id": "A_MOL",
+      "object_id": "molecule",
+      "kind": "molecule",
+      "symbol": "molecule",
+      "count": 1,
+      "role": "small molecule drug",
+      "allowed_variants": [
+        "rotation",
+        "size"
+      ]
+    },
+    {
+      "asset_id": "A_CLUSTER",
+      "object_id": "cell_cluster",
+      "kind": "cell",
+      "symbol": "cell_cluster",
+      "count": 2,
+      "role": "tumour tissue block",
+      "allowed_variants": [
+        "size"
+      ]
+    },
+    {
+      "asset_id": "A_PROC",
+      "object_id": "process",
+      "kind": "process",
+      "symbol": "process",
+      "count": 1,
+      "role": "apoptosis step",
+      "allowed_variants": [
+        "size"
+      ]
+    }
+  ],
+  "style_ref": {
+    "palette_variant": "cvd",
+    "palette": {
+      "primary": "#0072B2",
+      "secondary": "#009E73",
+      "accent": "#E69F00"
+    }
+  },
+  "output_contract": {
+    "required_fields": {
+      "case_id": "string",
+      "figures": "list",
+      "dimensions": "object",
+      "limits": "list"
+    }
+  }
+}

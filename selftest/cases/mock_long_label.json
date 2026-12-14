@@ -1,0 +1,56 @@
+{
+  "case_id": "g01-mock-long-label",
+  "task": "series_unify",
+  "canvas": {
+    "width_px": 1120,
+    "height_px": 620,
+    "orientation": "landscape"
+  },
+  "figures": [
+    {
+      "figure_id": "fig_long",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "L1", "object_id": "cell", "label": "Tumour-infiltrating CD8+ T cell (in vivo, pH 7.4, 37 °C)"},
+            {"node_id": "L2", "object_id": "molecule", "label": "Anti-PD-1 monoclonal antibody"},
+            {"node_id": "L3", "object_id": "process", "label": "Exhaustion program"},
+            {"node_id": "L4", "object_id": "data", "label": "Mean ± SD, n = 3"}
+          ],
+          "arrows": [
+            {"from": "L1", "to": "L2", "relation": "respond"},
+            {"from": "L2", "to": "L3", "relation": "reverse"},
+            {"from": "L3", "to": "L4", "relation": "quantify"}
+          ]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {"node_id": "L5", "object_id": "cell", "label": "肿瘤浸润性CD8+ T细胞（体内，pH 7.4，37 °C）"},
+            {"node_id": "L6", "object_id": "process", "label": "耗竭程序（流式细胞术，48 h）"}
+          ],
+          "arrows": [{"from": "L5", "to": "L6", "relation": "induce"}]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {"asset_id": "A_CELL", "object_id": "cell", "symbol": "cell", "count": 2, "role": "T cell", "source": "package symbol library"},
+    {"asset_id": "A_MOL", "object_id": "molecule", "symbol": "molecule", "count": 1, "role": "antibody", "source": "package symbol library"},
+    {"asset_id": "A_PROC", "object_id": "process", "symbol": "process", "count": 2, "role": "state transition", "source": "package symbol library"},
+    {"asset_id": "A_DATA", "object_id": "data", "symbol": "data", "count": 1, "role": "summary statistic", "source": "package symbol library"}
+  ],
+  "style_ref": {
+    "palette_variant": "color",
+    "font_scale_pt": {"node": 9}
+  },
+  "output_contract": {
+    "required_fields": {
+      "case_id": "string",
+      "figures": "list",
+      "dimensions": "object",
+      "limits": "list"
+    }
+  }
+}

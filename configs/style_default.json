@@ -1,0 +1,67 @@
+{
+  "palette_variants": {
+    "color": {
+      "background": "#FFFFFF",
+      "primary": "#1F5C8B",
+      "secondary": "#2E8B77",
+      "accent": "#D9822B",
+      "ink": "#111827",
+      "muted": "#6B7280",
+      "node_fill": "#F1F6FA",
+      "panel_fill": "#FAFCFE",
+      "panel_stroke": "#C7D5E2"
+    },
+    "gray": {
+      "background": "#FFFFFF",
+      "primary": "#3A3A3A",
+      "secondary": "#6E6E6E",
+      "accent": "#9A9A9A",
+      "ink": "#111111",
+      "muted": "#8A8A8A",
+      "node_fill": "#F2F2F2",
+      "panel_fill": "#FBFBFB",
+      "panel_stroke": "#C9C9C9"
+    },
+    "cvd": {
+      "background": "#FFFFFF",
+      "primary": "#0072B2",
+      "secondary": "#009E73",
+      "accent": "#E69F00",
+      "ink": "#111827",
+      "muted": "#6B7280",
+      "node_fill": "#EEF3F8",
+      "panel_fill": "#FAFCFE",
+      "panel_stroke": "#C7D5E2"
+    }
+  },
+  "palette_variant": "color",
+  "font_family": [
+    "Source Han Sans SC",
+    "Noto Sans CJK SC",
+    "Microsoft YaHei",
+    "Helvetica",
+    "Arial",
+    "sans-serif"
+  ],
+  "font_scale_pt": {
+    "title": 16,
+    "panel_label": 12,
+    "node": 10,
+    "note": 7.5
+  },
+  "dpi": 96,
+  "stroke_width_px": {
+    "panel": 1.0,
+    "node": 1.5,
+    "arrow": 1.5
+  },
+  "corner_radius_px": 6,
+  "padding_ratio": 0.06,
+  "panel_gap_ratio": 0.35,
+  "arrow_head_px": 7,
+  "node_padding_px": 8,
+  "node_min_width_px": 124,
+  "node_min_height_px": 46,
+  "text_width_safety": 1.0,
+  "text_width_safety_basis": "1.0 when a real font file is readable (FreeType advance); otherwise CHAR_WORST per-character table is summed, no global 1.15 multiplier"
+}
