@@ -9,12 +9,19 @@
   "figures": [
     {
       "figure_id": "fig_1",
+      "data_source": {
+        "schema_id": "g01-mock-shared",
+        "table": "data/g01_mock.csv",
+        "columns": ["treatment", "response"],
+        "units": {"response": "a.u."},
+        "sample_size": 30
+      },
       "panels": [
         {
           "panel_id": "a",
           "nodes": [
-            {"node_id": "n1", "object_id": "cell", "label": "Tumor cell", "level": 0},
-            {"node_id": "n2", "object_id": "device", "label": "Sequencer", "level": 1}
+            {"node_id": "n1", "object_id": "cell", "label": "Tumor cell", "level": 0, "data": {"column": "treatment", "value": 1, "channel": "label"}},
+            {"node_id": "n2", "object_id": "device", "label": "Sequencer", "level": 1, "data": {"column": "response", "value": 12.4, "n": 30, "unit": "a.u.", "channel": "node_fill"}}
           ],
           "arrows": [
             {"from": "n1", "to": "n2", "relation": "sample"}
@@ -34,12 +41,19 @@
     },
     {
       "figure_id": "fig_2",
+      "data_source": {
+        "schema_id": "g01-mock-shared",
+        "table": "data/g01_mock.csv",
+        "columns": ["treatment", "response"],
+        "units": {"response": "a.u."},
+        "sample_size": 30
+      },
       "panels": [
         {
           "panel_id": "a",
           "nodes": [
-            {"node_id": "m1", "object_id": "molecule", "label": "Drug X", "level": 0},
-            {"node_id": "m2", "object_id": "cell", "label": "Target cell", "level": 1}
+            {"node_id": "m1", "object_id": "molecule", "label": "Drug X", "level": 0, "data": {"column": "treatment", "value": 2, "channel": "label"}},
+            {"node_id": "m2", "object_id": "cell", "label": "Target cell", "level": 1, "data": {"column": "response", "value": 9.8, "n": 30, "unit": "a.u.", "channel": "node_fill"}}
           ],
           "arrows": [
             {"from": "m1", "to": "m2", "relation": "inhibit"}

@@ -11,7 +11,7 @@
 因为它不参与结构生成；即便引用模型生成素材，也只是生成单个符号，不生成整幅面板。
 
 **证据位置**：`lib/spec.py:build_invariants()`、`reference/invariant-check.md` 第 1 节、
-`selftest/cases/mock_4fig.json` 的 4 图稿 × 13 项 = 52 项检查全过（`selftest/reports/test_report.json`）。
+`selftest/cases/mock_4fig.json` 的 4 图稿 × 13 项 = 52 项检查全过（包外自测报告）。
 
 ## 2. 单几何双写出器：矢量与预览不可能分叉
 
@@ -36,7 +36,7 @@
 检查能反算每个渲染字号是否来自配置，而不是来自渲染器的临时决定。
 
 **证据位置**：`lib/textmetrics.py`、`lib/svg_writer.py:num()`、`style_check.py:_allowed_font_sizes()`；
-`selftest/reports/test_report.json` 中 3 案例 × 3 次运行的 `svg_hashes` 完全一致（`deterministic: true`）。
+包外自测报告中 3 案例 × 3 次运行的 `svg_hashes` 完全一致（`deterministic: true`）。
 
 
 ## 第四点：色板差异用 CIEDE2000 计算，不写没有公式的 ΔE

@@ -86,10 +86,11 @@ python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--
 ## selftest/run_selftest.py
 
 ```
-python selftest/run_selftest.py [--runs 3] [--report selftest/reports/test_report.json]
+python selftest/run_selftest.py [--runs 3] [--report <包外路径>]
 ```
 
-每个案例跑 `--runs` 次，记录 `svg_hashes` 判等与四维状态；跑完删除临时目录，只留报告。
+每个案例跑 `--runs` 次，记录 `svg_hashes` 判等与四维状态；临时目录与报告都写在包外，默认报告路径是
+系统临时目录下的 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径。
 两个负例（缺素材声明、节点 id 重复）必须按预期报错，否则整体 `fail`。
 
 

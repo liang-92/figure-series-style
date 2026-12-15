@@ -92,6 +92,137 @@ def validate_case(case, source="case"):
                             "%s/%s/%s: arrow endpoint %r is not a node of this panel"
                             % (source, figure_id, panel.get("panel_id"), arrow.get(end))
                         )
+    _validate_data_contract(case, source)
+
+
+def _as_positive_int(value, where):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise SpecError("%s: sample_size must be a positive integer" % where)
+    return value
+
+
+def _validate_data_contract(case, source):
+    """Optional data bindings must be internally consistent when they are declared.
+
+    The contract is intentionally opt-in: old cases without `data_source` remain
+    valid.  Once a figure declares a table, every bound node must name a declared
+    column, and figures sharing a `schema_id` must use the same columns and units.
+    """
+    schemas = {}
+    for figure in case["figures"]:
+        figure_id = figure["figure_id"]
+        data_source = figure.get("data_source")
+        if data_source is None:
+            continue
+        where = "%s/%s.data_source" % (source, figure_id)
+        if not isinstance(data_source, dict):
+            raise SpecError("%s: must be an object" % where)
+        columns = data_source.get("columns")
+        if not isinstance(columns, list) or not columns or not all(isinstance(item, str) and item.strip() for item in columns):
+            raise SpecError("%s: columns must be a non-empty list of strings" % where)
+        if len(set(columns)) != len(columns):
+            raise SpecError("%s: duplicate column names" % where)
+        sample_size = _as_positive_int(data_source.get("sample_size"), where)
+        units = data_source.get("units") or {}
+        if units and not isinstance(units, dict):
+            raise SpecError("%s: units must be an object keyed by column" % where)
+        schema_id = str(data_source.get("schema_id") or data_source.get("table") or figure_id)
+        schemas.setdefault(schema_id, []).append(
+            {
+                "figure_id": figure_id,
+                "columns": columns,
+                "units": {str(key): str(value) for key, value in units.items()},
+                "sample_size": sample_size,
+            }
+        )
+        for panel in figure["panels"]:
+            for node in panel.get("nodes") or []:
+                bindings = node.get("data")
+                if bindings is None:
+                    continue
+                if isinstance(bindings, dict):
+                    bindings = [bindings]
+                if not isinstance(bindings, list):
+                    raise SpecError("%s/%s/%s.data: must be an object or list" % (where, panel["panel_id"], node.get("node_id")))
+                for binding in bindings:
+                    if not isinstance(binding, dict) or not binding.get("column"):
+                        raise SpecError("%s/%s/%s.data: each binding needs a column" % (where, panel["panel_id"], node.get("node_id")))
+                    column = str(binding["column"])
+                    if column not in columns:
+                        raise SpecError(
+                            "%s/%s/%s.data: column %r is not in data_source.columns %s"
+                            % (where, panel["panel_id"], node.get("node_id"), column, columns)
+                        )
+                    if "value" in binding:
+                        try:
+                            float(binding["value"])
+                        except (TypeError, ValueError):
+                            raise SpecError("%s/%s/%s.data: value for %r must be numeric" % (where, panel["panel_id"], node.get("node_id"), column))
+                    if "n" in binding:
+                        _as_positive_int(binding["n"], "%s/%s/%s.data.n" % (where, panel["panel_id"], node.get("node_id")))
+                    unit = binding.get("unit")
+                    expected_unit = units.get(column)
+                    if unit is not None and expected_unit is not None and str(unit) != str(expected_unit):
+                        raise SpecError(
+                            "%s/%s/%s.data: unit %r for column %r disagrees with data_source.units %r"
+                            % (where, panel["panel_id"], node.get("node_id"), unit, column, expected_unit)
+                        )
+
+    for schema_id, entries in schemas.items():
+        reference = entries[0]
+        for entry in entries[1:]:
+            if entry["columns"] != reference["columns"]:
+                missing = sorted(set(reference["columns"]) - set(entry["columns"]))
+                extra = sorted(set(entry["columns"]) - set(reference["columns"]))
+                raise SpecError(
+                    "data_column_mismatch in schema %r: %s has %s, %s has %s (missing=%s, extra=%s)"
+                    % (
+                        schema_id,
+                        reference["figure_id"],
+                        reference["columns"],
+                        entry["figure_id"],
+                        entry["columns"],
+                        missing,
+                        extra,
+                    )
+                )
+            for column in reference["columns"]:
+                first = reference["units"].get(column)
+                second = entry["units"].get(column)
+                if first is not None and second is not None and first != second:
+                    raise SpecError(
+                        "data_unit_mismatch in schema %r, column %r: %s has %r, %s has %r"
+                        % (schema_id, column, reference["figure_id"], first, entry["figure_id"], second)
+                    )
+
+
+def normalize_font_family(value):
+    """Return a font stack as a list of complete family names.
+
+    A case may carry either a single string (``"Arial"``), a comma-separated
+    string (``"Arial, Helvetica"``) or an already-normalized list.  Never call
+    ``list()`` on a string: that turns ``Arial`` into ``A, r, i, a, l``.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        raise SpecError("font_family must be a string or a list of strings")
+    families = []
+    for part in parts:
+        name = str(part).strip()
+        if len(name) >= 2 and name[0] == name[-1] and name[0] in ("'", '"'):
+            name = name[1:-1].strip()
+        if name:
+            families.append(name)
+    if not families:
+        raise SpecError("font_family must contain at least one family")
+    if len(families) >= 3 and all(len(name) == 1 and name.isalpha() for name in families):
+        raise SpecError("font_family looks character-split: %r" % (families,))
+    return families
 
 
 def resolve_style(case, frozen=None):
@@ -106,6 +237,7 @@ def resolve_style(case, frozen=None):
         style["defaulted_keys"] = []
         style["reused_from_frozen"] = True
         case_style = case.get("style_ref") or {}
+        style["case_style_keys"] = sorted(str(key) for key in case_style.keys())
         for key in ("palette_variant", "dpi", "corner_radius_px", "padding_ratio", "text_width_safety"):
             if key in case_style and case_style[key] != style.get(key):
                 raise SpecError(
@@ -118,9 +250,11 @@ def resolve_style(case, frozen=None):
         for key, value in (case_style.get("stroke_width_px") or {}).items():
             if style["stroke_width_px"].get(key) != value:
                 raise SpecError("case changes stroke_width_px.%s against the frozen series" % key)
-        if case_style.get("font_family") and list(case_style["font_family"]) != list(style["font_family"]):
+        if case_style.get("font_family") and normalize_font_family(case_style["font_family"]) != normalize_font_family(style["font_family"]):
             raise SpecError("case changes font_family against the frozen series")
         style["active"] = style["palette_variants"][style["palette_variant"]]
+        style.setdefault("legend_position", "top-right")
+        style.setdefault("axis_tick_strategy", "auto")
         return _apply_metrics(style)
 
     default = load_default_style()
@@ -128,7 +262,7 @@ def resolve_style(case, frozen=None):
     style = {
         "palette_variant": case_style.get("palette_variant", default["palette_variant"]),
         "palette_variants": default["palette_variants"],
-        "font_family": list(case_style.get("font_family") or default["font_family"]),
+        "font_family": normalize_font_family(case_style.get("font_family") or default["font_family"]),
         "font_scale_pt": dict(default["font_scale_pt"]),
         "dpi": case_style.get("dpi", default["dpi"]),
         "stroke_width_px": dict(default["stroke_width_px"]),
@@ -140,7 +274,10 @@ def resolve_style(case, frozen=None):
         "node_min_width_px": default["node_min_width_px"],
         "node_min_height_px": default["node_min_height_px"],
         "text_width_safety": case_style.get("text_width_safety", default["text_width_safety"]),
+        "legend_position": case_style.get("legend_position", "top-right"),
+        "axis_tick_strategy": case_style.get("axis_tick_strategy", "auto"),
     }
+    style["case_style_keys"] = sorted(str(key) for key in case_style.keys())
     style["font_scale_pt"].update(case_style.get("font_scale_pt") or {})
     style["stroke_width_px"].update(case_style.get("stroke_width_px") or {})
 
@@ -180,7 +317,7 @@ def pt_to_px(pt, dpi):
 
 
 def font_stack(style):
-    return ", ".join("'%s'" % name if " " in name else name for name in style["font_family"])
+    return ", ".join("'%s'" % name if " " in name else name for name in normalize_font_family(style["font_family"]))
 
 
 def canvas_of(case):

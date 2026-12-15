@@ -88,3 +88,18 @@
 
 
 
+
+## 第六轮修复（D28–D31）
+
+| ID | 级别 | 现象 | 证据 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D28 | P1 | 系列一致性只有形容词，没有逐图逐项的表；风格参数来源也说不清 | 旧 `result.json` 无 `style_params` / `consistency_report`；`style_params` 首次把已声明的 palette 记成 `package_default` | 新增 `lib/series_audit.py`；`_table(style, case)` 按 `style_ref.palette` 逐键标来源；输出 20 行参数表、逐图 expected/actual/delta 与最差图 | `mock_2fig`：20 行，palette.primary/secondary/accent 来源为 `style_ref.palette`；`consistency_status=pass` |
+| D29 | P1 | 数据到图形的映射不可见；同 schema 下换列、换单位没有硬失败 | 旧报告无 `data_mapping`；构造 `failure-shared` 案例后首次运行 | `lib/spec.py` 加 `data_source`/`data` 合同校验；`series_audit` 输出每图列、单位、样本数、节点到通道；`data_column_mismatch` / `data_unit_mismatch` 进 `failures` | `mock_2fig`：2 图 / 4 绑定节点 / sample_size 30；两条失败实测均 `result.status=fail` |
+| D30 | P2 | manifest 声明了 `series_*.svg` 但磁盘缺图时静默跳过，等于把缺图当通过 | 构造 3 图 manifest、只给 2 个 SVG | `run_case.py` manifest 分支先检查声明文件是否存在，缺图写 `missing` 并停止 | `failure_cases.missing_figure`：`manifest declares figure(s) that are missing on disk: series_c.svg` |
+| D31 | P2 | 审计表把“声明/默认”混在一起，评审无法判断参数是题面给的还是包默认 | `style_params.json` 首次输出 17 行 `package_default` | 每个参数行加 `source`；palette 按 `style_ref.palette` 逐键判定，字号/线宽按声明键判定 | `mock_2fig`：3 行 palette 来源正确，其余默认行保持 `package_default` |
+
+## 第七轮修复（D32）
+
+| ID | 级别 | 现象 | 证据 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D32 | P0 | `selftest/reports/test_report.json` 在提交包内，自测运行会改写它，导致同一 zip 连跑两次的物理总字节与 SHA256 不一致；对账又排除该文件，平台按 zip 实际字节核对会对不上 | v0.8.2 冻结包物理 368,024 字节、对账 351,186 字节；解压后跑自测变为 368,173 字节 | `selftest/run_selftest.py` 的报告默认写到系统临时目录，并拒绝 `--report` 指向包内；自测工作目录也在包外创建并清理；包内删除 `test_report.json`；`reconciliation` 改为按包内全部文件重算，不排除任何文件 | 解压后连跑两次自测，包内文件数、总字节与 SHA256 均与冻结时一致；详见 `SUBMISSION.md` 对账行 |

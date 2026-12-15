@@ -10,16 +10,19 @@ Two numbers matter for the width contract:
    with the real font, per case, so "fits" is a number and not an opinion.
 
 Usage:
-    python selftest/run_font_metrics.py [--report selftest/reports/font_metrics_report.json]
+    python selftest/run_font_metrics.py [--report <path outside package>]
 """
 
 import argparse
 import json
 import pathlib
 import sys
+import tempfile
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PACKAGE_ROOT))
+
+DEFAULT_REPORT = pathlib.Path(tempfile.gettempdir()) / "figure-series-style_selftest" / "font_metrics_report.json"
 
 from lib import spec, textmetrics  # noqa: E402
 
@@ -88,7 +91,7 @@ def case_margins(case_path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Measure the width table against a real font")
-    parser.add_argument("--report", default=str(PACKAGE_ROOT / "selftest" / "reports" / "font_metrics_report.json"))
+    parser.add_argument("--report", default=str(DEFAULT_REPORT))
     args = parser.parse_args(argv)
 
     spec.resolve_style(spec.load_case(PACKAGE_ROOT / CASES[0]))

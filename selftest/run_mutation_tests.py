@@ -6,7 +6,7 @@ re-runs `style_check.py`. The edit must be caught: a check that cannot fail on a
 deliberate defect is not evidence. Baseline (unmutated) must pass.
 
 Usage:
-    python selftest/run_mutation_tests.py [--report selftest/reports/mutation_report.json]
+    python selftest/run_mutation_tests.py [--report <path outside package>]
 """
 
 import argparse
@@ -20,6 +20,8 @@ import xml.etree.ElementTree as ET
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PACKAGE_ROOT))
+
+DEFAULT_REPORT = pathlib.Path(tempfile.gettempdir()) / "figure-series-style_selftest" / "mutation_report.json"
 
 SVG_NS = "http://www.w3.org/2000/svg"
 
@@ -186,7 +188,7 @@ def run(case_path, report_path):
         "results": results,
         "summary": {"mutations": len(results) - 1, "status": "pass" if ok else "fail"},
     }
-    report_path = pathlib.Path(report_path) if report_path else PACKAGE_ROOT / "selftest" / "reports" / "mutation_report.json"
+    report_path = pathlib.Path(report_path) if report_path else DEFAULT_REPORT
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report, report_path

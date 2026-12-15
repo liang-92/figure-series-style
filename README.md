@@ -32,6 +32,23 @@ figure-series-style/
 ```
 
 
+## 第七轮新增（v0.8.3）
+
+- 自测报告移到包外，默认写入系统临时目录下的 `figure-series-style_selftest/test_report.json`；
+  自测工作目录也在包外创建并清理，运行 `selftest/run_selftest.py` 不再改写提交包。
+- 对账改为按包内实际全部文件重算，不排除任何包内文件；包内不再包含会自我改写的测试报告。
+- 字体修复与 G04 位图路径保持不变；本版只改包装、自测路径和相关文档。
+
+## 第六轮新增（v0.8.2）
+
+- 系列一致性从形容词变成表：`style_params.json` 固定配色、字号、线宽、图例位置、刻度策略；
+  `consistency_report.json` 对同批每张图逐项给 expected/actual/delta，指出哪张偏离、偏多少。
+- 每图数据映射：`data_mapping.json` 记录 `data_source`、各节点绑定的列、单位、样本数与视觉通道；
+  未声明时明确写 `not_declared`，不凭空补样本数。
+- 失败处理：缺图、数据列不一致、单位不同三条均为真实子进程实测，写入 `failure_cases`。
+- 图例/坐标轴图层在当前渲染器中通常不存在，报告写 `not_applicable`，不冒充通过。
+
+
 ## 第二轮评审后新增的能力（v1.2）
 
 - 跨图逐字段相等：`lib/series.py` 不再只判断"每个值落在允许集合"，而是要求同一对象类在多张图里的
@@ -46,7 +63,7 @@ figure-series-style/
 ## 反例自测
 
 `selftest/run_mutation_tests.py` 会篡改已渲染的 SVG（线宽 1.6、近色填充、交换对象 id、字号 14.4），
-要求四类全部被检查捕获。报告在 `selftest/reports/mutation_report.json`。
+要求四类全部被检查捕获。报告默认写到包外的 `figure-series-style_selftest/` 目录，命令输出会打印实际路径。
 
 ## 快速开始
 
@@ -58,7 +75,10 @@ python contract_guard.py --case /input/case.json --result /app/output/result.jso
 
 ## 已验证的事实（可复现）
 
-- 3 个 mock 案例各跑 3 次，`deterministic: true`，9 次运行全部通过，`selftest/reports/test_report.json`。
+- 3 个 mock 案例各跑 3 次，`deterministic: true`，9 次运行全部通过，报告在包外临时目录。
+- 系列审计：`style_params.json` 20 行参数、`consistency_report.json` 对 example/mock 均为 pass、
+  `data_mapping.json` 对 `mock_2fig` 为 2 图 / 4 个绑定节点 / `sample_size=30`。
+- 失败实测：缺图 `missing`、列不一致 `data_column_mismatch`、单位不一致 `data_unit_mismatch` 三条均被捕获。
 - 检查项数：2 图 26 项、4 图 52 项、长标签 13 项，全 pass。
 - naive 对照：结构保真度 1.0 vs 0.8333、文字准确率 1.0 vs 0.4944、样式一致性 1.0 vs 0.4444。
 - 包合规：文件数、单文件体积、总体积、二进制、符号链接、凭证、frontmatter 六项全过。

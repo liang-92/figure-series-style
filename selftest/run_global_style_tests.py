@@ -18,6 +18,8 @@ import xml.etree.ElementTree as ET
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PACKAGE_ROOT))
 
+DEFAULT_REPORT = pathlib.Path(tempfile.gettempdir()) / "figure-series-style_selftest" / "global_style_report.json"
+
 SVG_NS = "http://www.w3.org/2000/svg"
 
 
@@ -115,7 +117,7 @@ def run_case_mutations(tmp, name, case, figure_mutations, expected_prefix, base_
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--report", default=str(PACKAGE_ROOT / "selftest" / "reports" / "global_style_report.json"))
+    parser.add_argument("--report", default=str(DEFAULT_REPORT))
     args = parser.parse_args(argv)
 
     disjoint = PACKAGE_ROOT / "selftest" / "cases" / "mock_disjoint_2fig.json"

@@ -1,5 +1,50 @@
 # CHANGELOG
 
+## v0.8.3
+
+- 自测报告移出提交包：`selftest/run_selftest.py` 默认写到系统临时目录下的
+  `figure-series-style_selftest/test_report.json`，并拒绝把 `--report` 指向包内；自测工作目录也在包外创建并清理。
+- 包内删除会自我改写的 `selftest/reports/test_report.json`；对账改为按包内实际全部文件重算，
+  不再排除任何包内文件。
+- `run_font_metrics.py`、`run_global_style_tests.py`、`run_mutation_tests.py` 的默认报告路径同步移到包外，
+  避免运行自测类脚本时改写提交包。
+- 解压后连跑两次自测，包内文件数与总字节不变；zip 字节与 SHA256 在冻结前唯一确定。
+
+## v0.8.2
+
+- 修复 `lib/spec.py` 将 `style_ref.font_family` 字符串用 `list()` 拆成字符的缺陷：新增
+  `normalize_font_family()`，单字体保持原样，多字体先按逗号 split 再 strip；拒绝字符拆分列表。
+- `lib/series_audit.py` 的 `style_params.json` 写出前再次规范化字体栈；`style_check.py` 增加
+  `font_family_integrity`，`run_case.py` 扫描全部输出 JSON/SVG 的字体字段。
+- 字体校验失败时 `style_consistency` 置 fail，`result.json` 的 `contract.status` 置 fail，
+  CLI `contract` 不再报 pass。
+- 自测仍为 3 案例 × 3 轮；用 `font_family="Arial"` 与 `"Arial, Helvetica"` 临时案例实测通过，
+  反例 `A, r, i, a, l` 实测 `contract=fail`。
+
+## v0.8.1
+
+- 对账口径改为“包内全部文件减去 `selftest/reports/test_report.json` 自身”；`measured.files` 仍统计
+  全包文件数，`measured.bytes` 不再把正在写入的测试报告算进去，同一目录连跑两次字节稳定。
+  该口径已在 v0.8.3 废止：测试报告移出包，改为按包内全部文件重算。
+- `match` 改为全部 `checks` 的合取；`runs/cases/deterministic/files/bytes` 任一项 false，
+  `match=false` 且自测退出码非 0。
+
+## v0.8.0
+
+- 新增 `lib/series_audit.py`：从已写出的 SVG 与 `diff_report.json` 生成 `style_params.json`、
+  `consistency_report.json`、`data_mapping.json`。
+- `style_params.json` 固化配色、字号（pt/px）、线宽、图例位置、坐标轴刻度策略、箭头与节点下限，
+  每项带来源。
+- `consistency_report.json` 逐图逐项给 expected/actual/status/delta，输出每图失败参数、最大偏离，
+  并指出偏离最大的图；图例/坐标轴未出现时记 `not_applicable`，不冒充通过。
+- `data_mapping.json` 支持 `figures[].data_source` 与节点 `data:{column,value,n,unit,channel}`，
+  逐图记录列、单位、样本数和数据到图形通道的映射；未声明时明确写 `not_declared`。
+- `lib/spec.py` 增加数据契约：同 `schema_id` 下各图列集合必须一致，同列单位必须一致；违者分别报
+  `data_column_mismatch` / `data_unit_mismatch`。
+- manifest 模式增加缺图检测：声明的 `series_*.svg` 不在磁盘即报 `missing`，不再静默跳过。
+- 自测新增三条实际失败记录（缺图、数据列不一致、单位不同），写入 `selftest/reports/test_report.json`
+  的 `failure_cases`。
+
 ## v0.7
 
 补题面硬要求 `GITHUB_URL.txt`：第一行仓库 URL，第二行 `SKILL.md`，与 `SUBMISSION.md` 同放提交目录根路径。v0.6 缺此文件，作废，不作为提交件。

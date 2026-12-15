@@ -29,7 +29,7 @@ sys.path.insert(0, str(PACKAGE_ROOT))
 import contract_guard  # noqa: E402
 import render_series  # noqa: E402
 import style_check  # noqa: E402
-from lib import spec  # noqa: E402
+from lib import series_audit, spec  # noqa: E402
 
 DIMENSION_OF_CHECK = {
     "object_counts": "objects_and_assets",
@@ -39,6 +39,7 @@ DIMENSION_OF_CHECK = {
     "palette_delta_e": "style_consistency",
     "stroke_widths": "style_consistency",
     "font_family": "style_consistency",
+    "font_family_integrity": "style_consistency",
     "font_size_ladder": "style_consistency",
     "label_fit": "style_consistency",
     "orientation": "structure_preserved",
@@ -51,6 +52,74 @@ DIMENSION_OF_CHECK = {
 
 def _suffix(check_name):
     return check_name.split("/", 1)[-1]
+
+
+def _looks_char_split(value):
+    """Match the defect signature A, r, i, a, l without rejecting real stacks."""
+    parts = [part.strip() for part in str(value).split(",")]
+    return len(parts) >= 3 and all(len(part) == 1 and part.isalpha() for part in parts)
+
+
+def _scan_font_outputs(out_dir):
+    """Scan font-bearing fields in every output JSON/SVG for split family names."""
+    root_dir = pathlib.Path(out_dir)
+    violations = []
+
+    def walk_json(value, path, file_name, key="", font_context=False):
+        font_context = font_context or "font" in key.lower() or "family" in key.lower()
+        if isinstance(value, dict):
+            context = font_context or str(value.get("parameter", "")).lower() in ("font_family", "font-family")
+            for child_key, child_value in value.items():
+                walk_json(child_value, "%s.%s" % (path, child_key), file_name, str(child_key), context)
+            return
+        if isinstance(value, list):
+            if font_context and len(value) >= 3 and all(
+                isinstance(item, str) and len(item) == 1 and item.isalpha() for item in value
+            ):
+                violations.append({"file": file_name, "where": path, "joined": "".join(value)})
+            for index, item in enumerate(value):
+                walk_json(item, "%s[%d]" % (path, index), file_name, key, font_context)
+            return
+        if font_context and isinstance(value, str) and _looks_char_split(value):
+            violations.append({"file": file_name, "where": path, "joined": value})
+
+    for path in sorted(root_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        rel = path.relative_to(root_dir).as_posix()
+        if suffix == ".json":
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            walk_json(payload, rel, rel)
+        elif suffix == ".svg":
+            try:
+                root = ET.parse(path).getroot()
+            except ET.ParseError:
+                continue
+            for element in root.iter():
+                family = element.get("font-family")
+                if family and _looks_char_split(family):
+                    violations.append({"file": rel, "where": "font-family", "joined": family})
+    unique = {}
+    for item in violations:
+        unique[(item["file"], item["where"], item["joined"])] = item
+    return list(unique.values())
+
+
+def _append_report_check(report, check, out_dir):
+    report["checks"].append(check)
+    failed = [item for item in report["checks"] if item["status"] == "fail"]
+    report["summary"] = {
+        "total": len(report["checks"]),
+        "passed": len(report["checks"]) - len(failed),
+        "failed": len(failed),
+        "failed_names": [item["name"] for item in failed],
+    }
+    report["status"] = "pass" if not failed else "fail"
+    spec.write_json(pathlib.Path(out_dir) / "diff_report.json", report)
 
 
 def _relpath(path, out_dir):
@@ -389,6 +458,8 @@ def run_manifest_mode(raw, case_path, out_dir):
     figures_dir = out / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     inputs = []
+    declared_series = []
+    missing_series = []
     for item in raw.get("input_files") or []:
         name = item.get("path") if isinstance(item, dict) else str(item)
         if not name:
@@ -396,8 +467,17 @@ def run_manifest_mode(raw, case_path, out_dir):
         candidate = pathlib.Path(case_path).parent / pathlib.Path(name).name
         if not candidate.exists():
             candidate = pathlib.Path(case_path).parent / "inputs" / pathlib.Path(name).name
+        if pathlib.Path(name).suffix.lower() == ".svg" and pathlib.Path(name).stem.lower().startswith("series"):
+            declared_series.append(name)
+            if not candidate.exists():
+                missing_series.append(name)
         if candidate.exists() and candidate.suffix.lower() == ".svg":
             inputs.append(candidate)
+    if missing_series:
+        raise spec.SpecError(
+            "manifest declares figure(s) that are missing on disk: %s"
+            % ", ".join(missing_series)
+        )
     if not inputs:
         raise SystemExit("manifest case has no svg input files")
     # 01-03 also ships standalone asset SVGs next to the series; only the
@@ -545,7 +625,16 @@ def build_dimensions(case, manifest, report, out_dir):
         for item in png_reports
         if item["readable"] and png_expected and (item["width"], item["height"]) != png_expected
     ]
-    artefacts = ["invariants.json", "asset_map.json", "style.json", "manifest.json", "diff_report.json"]
+    artefacts = [
+        "invariants.json",
+        "asset_map.json",
+        "style.json",
+        "manifest.json",
+        "diff_report.json",
+        "style_params.json",
+        "consistency_report.json",
+        "data_mapping.json",
+    ]
     artefacts_missing = [name for name in artefacts if not (pathlib.Path(out_dir) / name).exists()]
     grouped["delivery_compliance"] = [
         {
@@ -619,6 +708,26 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         resources=resources,
     )
     report = style_check.check(case_path, out_dir, frozen_dir=frozen)
+    style = spec.resolve_style(case)
+    variant = manifest.get("palette_variant")
+    if variant in style.get("palette_variants", {}):
+        style["palette_variant"] = variant
+        style["active"] = style["palette_variants"][variant]
+    audit = series_audit.build_audit(case, style, manifest, report)
+    spec.write_json(pathlib.Path(out_dir) / "style_params.json", audit["style_params"])
+    spec.write_json(pathlib.Path(out_dir) / "consistency_report.json", audit["consistency_report"])
+    spec.write_json(pathlib.Path(out_dir) / "data_mapping.json", audit["data_mapping"])
+    font_violations = _scan_font_outputs(out_dir)
+    _append_report_check(
+        report,
+        {
+            "name": "output/font_family_integrity",
+            "status": "pass" if not font_violations else "fail",
+            "expected": "complete font family names in every output JSON/SVG",
+            "actual": font_violations or "no character-split font families",
+        },
+        out_dir,
+    )
     dimensions = build_dimensions(case, manifest, report, out_dir)
 
     result = {
@@ -644,6 +753,16 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         "model_calls": manifest["model_calls"],
         "output_contract": _echo_output_contract(raw, out_dir, manifest["figures"]),
         "output_contract_self": _output_contract_self(),
+        "series_audit": {
+            "style_params": "style_params.json",
+            "style_params_rows": len(audit["style_params"]["table"]),
+            "consistency_report": "consistency_report.json",
+            "data_mapping": "data_mapping.json",
+            "consistency_status": audit["consistency_report"]["status"],
+            "consistency_worst_figure": audit["consistency_report"]["summary"]["worst_figure"],
+            "consistency_max_delta": audit["consistency_report"]["summary"]["worst_max_delta"],
+            "data_mapping_status": audit["data_mapping"]["status"],
+        },
     }
     for entry in manifest["figures"]:
         info = _png_info(entry["png"]) if entry.get("png") else None
@@ -668,16 +787,41 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
     spec.write_json(result_path, result)
 
     verdict = contract_guard.check(case_path, result_path)
+    font_failures = [
+        check["name"]
+        for check in report["checks"]
+        if check["name"].endswith("/font_family_integrity") and check["status"] == "fail"
+    ]
+    if font_failures:
+        verdict = json.loads(json.dumps(verdict))
+        verdict["status"] = "fail"
+        verdict.setdefault("errors", []).append(
+            {
+                "path": "dimensions.style_consistency.font_family_integrity",
+                "problem": "font-family is not a complete family stack",
+                "checks": font_failures,
+            }
+        )
+    result["contract"] = {
+        "status": verdict["status"],
+        "contract_source": verdict.get("contract_source", "n/a"),
+        "errors": verdict.get("errors", []),
+    }
+    spec.write_json(result_path, result)
     if verdict["status"] != "pass":
         dimensions["delivery_compliance"]["status"] = "fail"
         dimensions["delivery_compliance"]["contract_errors"] = verdict["errors"]
         result["dimensions"] = dimensions
         result["status"] = "fail"
-        result["status_detail"] = "图已写出，但 result.json 未通过 output_contract：%s" % (
+        result["status_detail"] = "图已写出，但 result.json 未通过 contract/字体完整性校验：%s" % (
             "; ".join(str(item.get("path")) for item in verdict.get("errors", [])) or "unknown"
         )
+        result["contract"] = {
+            "status": verdict["status"],
+            "contract_source": verdict.get("contract_source", "n/a"),
+            "errors": verdict.get("errors", []),
+        }
         spec.write_json(result_path, result)
-        verdict = contract_guard.check(case_path, result_path)
 
     return {
         "result": result,

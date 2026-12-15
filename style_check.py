@@ -47,6 +47,17 @@ def _allowed_font_sizes(style):
     return sorted(set(allowed))
 
 
+def _looks_char_split(family):
+    """Detect a font-family that was built by iterating a string.
+
+    The defect signature is a comma-separated list of single-letter tokens,
+    e.g. ``A, r, i, a, l`` for ``Arial``.  A real multi-family stack has
+    multi-character family names and does not match this test.
+    """
+    parts = [part.strip() for part in str(family).split(",")]
+    return len(parts) >= 3 and all(len(part) == 1 and part.isalpha() for part in parts)
+
+
 def _hex_to_lab(value):
     value = value.lstrip("#")
     rgb = [int(value[index:index + 2], 16) / 255.0 for index in (0, 2, 4)]
@@ -263,6 +274,17 @@ def check(case_path, out_dir, report_path=None, frozen_dir=None):
             _ok("%s/font_family" % label, expected_font, sorted(families))
             if families == {expected_font}
             else _fail("%s/font_family" % label, expected_font, sorted(families))
+        )
+        split_families = sorted(family for family in (families | {expected_font}) if _looks_char_split(family))
+        checks.append(
+            _ok("%s/font_family_integrity" % label, "complete family names", sorted(families))
+            if not split_families
+            else _fail(
+                "%s/font_family_integrity" % label,
+                "complete family names",
+                sorted(families),
+                {"character_split": split_families},
+            )
         )
 
         bad_sizes = sorted(
