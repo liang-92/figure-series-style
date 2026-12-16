@@ -270,9 +270,11 @@ def check(case_path, out_dir, report_path=None, frozen_dir=None):
         )
 
         families = {family for family in probe["font_families"] if family}
+        expected_key = spec.font_family_key(expected_font)
+        actual_keys = {spec.font_family_key(family) for family in families}
         checks.append(
             _ok("%s/font_family" % label, expected_font, sorted(families))
-            if families == {expected_font}
+            if actual_keys == {expected_key}
             else _fail("%s/font_family" % label, expected_font, sorted(families))
         )
         split_families = sorted(family for family in (families | {expected_font}) if _looks_char_split(family))
@@ -368,8 +370,14 @@ def check(case_path, out_dir, report_path=None, frozen_dir=None):
             keys = ("palette_variant", "font_family", "font_scale_pt", "stroke_width_px", "dpi")
             frozen_view = {key: frozen.get(key) for key in keys}
             used_view = {key: style.get(key) for key in keys}
-            same = all(frozen_view[key] == used_view[key] for key in keys)
-            mismatched = [key for key in keys if frozen_view[key] != used_view[key]]
+
+            def _same_key(key):
+                if key == "font_family":
+                    return spec.font_family_key(frozen_view[key]) == spec.font_family_key(used_view[key])
+                return frozen_view[key] == used_view[key]
+
+            same = all(_same_key(key) for key in keys)
+            mismatched = [key for key in keys if not _same_key(key)]
             checks.append(
                 _ok("frozen/style_identity", frozen_view, used_view)
                 if same

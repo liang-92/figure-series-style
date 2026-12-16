@@ -32,6 +32,19 @@ figure-series-style/
 ```
 
 
+## 第八轮新增（v0.8.4）
+
+- 补两组可运行示例：`examples/example_series_3fig.json`（3 图、不同标签、CVD 调色板）与
+  `examples/example_series_variant.json`（2 图、字符串字体 `Arial`、不同字号/线宽）。
+- `selftest/run_selftest.py` 新增 `asset_variation` 探针：多余未使用素材保持通过；被绘制但未声明的
+  `device` 必须报 `object 'device' is drawn but not declared in assets`，避免 invariants 误报。
+- 新增 `example_suite`：2 图、3 图、样式变体三组示例都走完整渲染与校验，防止示例只是摆着。
+- 字体族按 CSS 语义比较：大小写、引号差异不误判（`Arial` = `arial`），但不同 family alias
+  （如 `Microsoft YaHei UI`）仍判失败；字符串字体回归保持不变，示例输出 `font-family="Arial"`，
+  `style_params` 不出现逐字符列表。
+- `selftest/run_global_style_tests.py` 增加正例：把示例 SVG 的 `Arial` 全改成 `arial`，检查必须
+  `pass`；原来的 `font_family_alias` 反例仍必须 `fail`。
+
 ## 第七轮新增（v0.8.3）
 
 - 自测报告移到包外，默认写入系统临时目录下的 `figure-series-style_selftest/test_report.json`；
@@ -76,6 +89,8 @@ python contract_guard.py --case /input/case.json --result /app/output/result.jso
 ## 已验证的事实（可复现）
 
 - 3 个 mock 案例各跑 3 次，`deterministic: true`，9 次运行全部通过，报告在包外临时目录。
+- `examples/` 两组示例均实测 `EXIT=0`、`contract=pass`：3 图示例四维全 pass；2 图变体示例
+  `font-family="Arial"`、`consistency_report.status=pass`、worst `fig_1` delta 0。
 - 系列审计：`style_params.json` 20 行参数、`consistency_report.json` 对 example/mock 均为 pass、
   `data_mapping.json` 对 `mock_2fig` 为 2 图 / 4 个绑定节点 / `sample_size=30`。
 - 失败实测：缺图 `missing`、列不一致 `data_column_mismatch`、单位不一致 `data_unit_mismatch` 三条均被捕获。

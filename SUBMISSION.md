@@ -1,6 +1,6 @@
 # SUBMISSION
 
-版本：v0.8.3（包内 `CHANGELOG.md` 同版本）。在 v0.8.2 的字体修复基线上，把自测报告移出提交包，包内文件运行时不改写。
+版本：v0.8.4（包内 `CHANGELOG.md` 同版本）。在 v0.8.3 的包装修复基线上，补两组可运行示例，并把素材多余/缺失与样式变体纳入自测探针。
 
 ## 好任务
 
@@ -21,7 +21,7 @@
    `png_writer.py` 只是它的两个序列化器。同一输入重复运行，SVG 字节相同。
 3. **比对**：`lib/svg_probe.py` 从**写出的 SVG 文件**读回结构、颜色、字号、字体、线宽。
    除单图合规外，`lib/series.py` 做两件单图检查做不到的事：同一对象类跨图 fill / stroke-width /
-   font-family / font-size **完全相等**；case 节点、`asset_map.json`、SVG `data-*` 按 id 三向对齐。
+   font-family / font-size **语义相等**（字体族按 CSS 名称大小写/引号不敏感）；case 节点、`asset_map.json`、SVG `data-*` 按 id 三向对齐。
 4. **增量**：`--freeze` 写冻结点，`--frozen` 读冻结点；新图必须复用已冻结的 `style.json` 与
    `asset_map.json`，偏离即 `SpecError`，新增对象须标 `new: true`。
 5. **模型门禁**：`lib/capabilities.py` 探测 `resources.yaml`；无工具写 `fallback_reason`，有工具则
@@ -30,6 +30,12 @@
    `consistency_report.json`（逐图逐项 expected/actual/delta，指出偏离图）、`data_mapping.json`
    （每图列、单位、样本数、节点到视觉通道）。数据契约在 `lib/spec.py`：同 `schema_id` 下列集合或
    同列单位不一致分别报 `data_column_mismatch` / `data_unit_mismatch`；manifest 缺图报 `missing`。
+7. **示例与变体**：`examples/example_series_3fig.json` 是 3 图不同标签、CVD 调色板示例；
+   `examples/example_series_variant.json` 是 2 图、字符串字体栈 `font_family="Arial"`、不同字号与
+   线宽的示例。两者都不含二进制，解压后可分别用 `run_case.py` 复跑。
+8. **示例回归**：`selftest/run_selftest.py` 的 `example_suite` 把 2 图、3 图、样式变体三组示例
+   完整跑一遍；`run_global_style_tests.py` 把 `Arial` 改成 `arial` 必须仍通过，不同 family alias
+   仍必须失败。
 
 ## RUBRIC 覆盖矩阵（五维逐行）
 
@@ -48,7 +54,7 @@
 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径），包内文件在运行时不被改写。
 `reconciliation` 段每次按包内实际全部文件重算文件数与字节数，不排除任何包内文件。
 
-对账口径（包内全部文件）：48 文件 / 354,164 字节。
+对账口径（包内全部文件）：50 文件 / 372,986 字节。
 
 运行数、案例数、确定性、文件数、字节任一项不一致，`match=false` 且自测退出码非 0；不再区分
 `package_match` 与 `match`。
@@ -70,12 +76,15 @@
 | 冻结复用 | `run_case.py --freeze` 后 `--frozen` | `series_add` 通过，`style_reused_from_frozen=true`，三份 frozen 文件 sha256 齐全 |
 | 字体度量 | `python selftest/run_font_metrics.py` | 14 组最坏字形 max real/table 0.995（Win）/0.990（Linux）；最紧节点 42.00px = 节点框宽的 22.8%，报告同时给 `min_margin_ratio` |
 | 字体栈字符串 | `run_case.py --case <font_string>.json`（`style_ref.font_family="Arial"`） | SVG `font-family="Arial"`；`style_params.parameters.font_family=["Arial"]`；`output/font_family_integrity=pass`；反例 `A, r, i, a, l` 时 `result.contract.status=fail` |
+| 3 图示例 | `python run_case.py --case examples/example_series_3fig.json --out <outside>/example_3fig` | `EXIT=0`；`contract=pass`；四维全 pass；`style_params` 与 `consistency_report` 均 pass |
+| 样式变体示例 | `python run_case.py --case examples/example_series_variant.json --out <outside>/example_variant` | `EXIT=0`；`contract=pass`；字符串字体 `font-family="Arial"`；`consistency_report.status=pass`，worst `fig_1`，delta 0 |
+| 素材变化探针 | `python selftest/run_selftest.py` 的 `asset_variation` | 多余未使用素材 `status=ok` / contract pass；被绘制但未声明 `device` 报 `object 'device' is drawn but not declared in assets`，探针 pass |
 | PNG 独立打开 | `python png_audit.py --out ...` | 纯 Pillow：`size=[1180,660] mode=RGB alpha=False ink=28415`，2/2 pass，无 Edge |
 | Alpha 机械规则 | `runtime_out/g01_alpha_rule_test.log` | 全画布背景 `<rect>` → RGB；无背景 → RGBA；不看 case 文案 |
 | 输出契约回显 | `runtime_out/g01_contract_echo2/result.json` | 声明的 `figure`/`preview` 键照抄，`value` 回填实际 `figures/fig_a.svg`、`figures/fig_a.png` |
 | 模型分支 | `run_case.py --mode model` | flat 产物被 19 项检查拦下并回落；echo 夹具 `backend=model` |
 | 契约校验 | `python contract_guard.py ...` | `pass (case_json)` |
-| 包合规 | `python compliance_check.py --package .` | 48 文件 / 354,164 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
+| 包合规 | `python compliance_check.py --package .` | 50 文件 / 372,986 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
 | 提交入口文件 | `Get-Content GITHUB_URL.txt` | 根路径；第一行仓库 URL，第二行 `SKILL.md` |
 
 公开数据集确认 `case-0101`～`case-0104` 四例全部是矢量 SVG：图数分别为 2、3、2、2；
@@ -84,8 +93,7 @@
 `series_*.svg`（不把素材 SVG 当图），逐图复制 SVG 并用 cairosvg/resvg 出同名 PNG；顶层状态写
 `partial`，`status_detail` 说明缺结构化 case，不冒充已完成样式统一。
 
-过程中真实修掉 32 条缺陷（`defect_log.md` D1–D32，其中 D22–D27 为提交前修复，D28–D31 为本轮
-系列审计与失败处理，D32 为自测报告移出包与全包对账），含两个 P0：模型产物被矢量覆盖的假通过、素材 id 不对齐；D19–D21 分别收敛
+过程中真实修掉 33 条缺陷（`defect_log.md` D1–D33，其中 D22–D27 为提交前修复，D28–D31 为系列审计与失败处理，D32 为自测报告移出包与全包对账，D33 为示例与素材变化探针），含两个 P0：模型产物被矢量覆盖的假通过、素材 id 不对齐；D19–D21 分别收敛
 外部状态、机械 alpha 判据和输出契约回显，D28–D31 收敛系列一致性、数据映射与缺图失败。
 
 未覆盖项已在 `LIMITS.md` 写明：模型路径只用夹具验证了管线，没有验证真实模型画质；字体度量覆盖 14 组

@@ -258,6 +258,106 @@ def run_failure_cases(work_root):
     ]
 
 
+def run_asset_variation_probe(work_root):
+    """Extra and missing asset declarations must land on the intended side.
+
+    Extra-but-unused assets are metadata, not a structural error: the case must
+    still render and pass. A drawn object without an asset declaration must stop
+    with a specific SpecError instead of silently inventing a symbol.
+    """
+    base = json.loads((SELFTEST_DIR / "cases" / "mock_2fig.json").read_text(encoding="utf-8"))
+    extra = json.loads(json.dumps(base))
+    extra["case_id"] = "g01-asset-extra"
+    extra["assets"].append(
+        {"asset_id": "A_UNUSED", "object_id": "unused_marker", "symbol": "data", "count": 1, "role": "unused metadata"}
+    )
+    extra_path = work_root / "asset_extra.json"
+    extra_out = work_root / "asset_extra_out"
+    spec.write_json(extra_path, extra)
+    extra_payload = run_case.run(str(extra_path), extra_out)
+    extra_status = extra_payload["result"].get("status")
+    extra_ok = extra_status == "ok" and extra_payload["contract"]["status"] == "pass"
+    shutil.rmtree(extra_out, ignore_errors=True)
+
+    missing = json.loads(json.dumps(base))
+    missing["case_id"] = "g01-asset-missing"
+    missing["assets"] = [asset for asset in missing["assets"] if asset.get("object_id") != "device"]
+    missing_path = work_root / "asset_missing.json"
+    missing_out = work_root / "asset_missing_out"
+    spec.write_json(missing_path, missing)
+    missing_error = None
+    try:
+        missing_payload = run_case.run(str(missing_path), missing_out)
+        missing_status = missing_payload["result"].get("status")
+        detail = " ".join(
+            [str(missing_payload["result"].get("status_detail", ""))]
+            + [str(item) for item in missing_payload["result"].get("failures") or []]
+        )
+    except spec.SpecError as exc:
+        missing_status = "fail"
+        missing_error = str(exc)
+        detail = missing_error
+        missing_payload = None
+    missing_ok = (
+        missing_status == "fail"
+        and "device" in detail
+        and "not declared" in detail
+    )
+    shutil.rmtree(missing_out, ignore_errors=True)
+    return {
+        "extra_asset": {"status": extra_status, "contract": extra_payload["contract"]["status"], "pass": extra_ok},
+        "missing_asset": {"status": missing_status, "detail": detail[-500:], "pass": missing_ok},
+        "status": "pass" if extra_ok and missing_ok else "fail",
+    }
+
+
+def run_example_suite(work_root):
+    """Run the shipped examples: 2-figure, 3-figure and style-variant cases.
+
+    The examples are user-facing runnable cases, not screenshots.  The 3-figure
+    case changes the series count; the variant case carries a single font-family
+    string, a custom palette and a non-default font size.
+    """
+    records = []
+    paths = (
+        PACKAGE_ROOT / "examples" / "example_series_case.json",
+        PACKAGE_ROOT / "examples" / "example_series_3fig.json",
+        PACKAGE_ROOT / "examples" / "example_series_variant.json",
+    )
+    for case_path in paths:
+        out_dir = work_root / ("example_" + case_path.stem)
+        try:
+            payload = run_case.run(str(case_path), out_dir)
+            result = payload["result"]
+            record = {
+                "case_id": result["case_id"],
+                "figures": len(result.get("figures") or []),
+                "contract": payload["contract"]["status"],
+                "dimensions": {name: value["status"] for name, value in result["dimensions"].items()},
+                "failures": result.get("failures") or [],
+                "status": "pass"
+                if payload["contract"]["status"] == "pass"
+                and not (result.get("failures") or [])
+                and all(value["status"] != "fail" for value in result["dimensions"].values())
+                else "fail",
+            }
+        except (spec.SpecError, OSError, ValueError, KeyError) as exc:
+            record = {
+                "case_id": case_path.stem,
+                "figures": 0,
+                "contract": "error",
+                "dimensions": {},
+                "failures": [str(exc)],
+                "status": "fail",
+            }
+        shutil.rmtree(out_dir, ignore_errors=True)
+        records.append(record)
+    return {
+        "cases": records,
+        "status": "pass" if all(entry["status"] == "pass" for entry in records) else "fail",
+    }
+
+
 def build_reconciliation(report):
     files = sorted(path for path in PACKAGE_ROOT.rglob("*") if path.is_file())
     total_bytes = sum(path.stat().st_size for path in files)
@@ -338,6 +438,8 @@ def main(argv=None):
             negative.append(run_negative(SELFTEST_DIR / "cases" / "negative" / name, fragment, work_root))
 
         failure_cases = run_failure_cases(work_root)
+        asset_variation = run_asset_variation_probe(work_root)
+        example_suite = run_example_suite(work_root)
     finally:
         shutil.rmtree(work_root, ignore_errors=True)
 
@@ -346,6 +448,8 @@ def main(argv=None):
         any(entry["status"] == "fail" for entry in positive)
         or any(entry["status"] == "fail" for entry in negative)
         or any(entry["status"] == "fail" for entry in failure_cases)
+        or asset_variation["status"] == "fail"
+        or example_suite["status"] == "fail"
     ):
         status = "fail"
 
@@ -355,12 +459,17 @@ def main(argv=None):
         "positive_cases": positive,
         "negative_cases": negative,
         "failure_cases": failure_cases,
+        "asset_variation": asset_variation,
+        "example_suite": example_suite,
         "summary": {
             "cases": len(positive),
             "runs": len(positive) * args.runs,
             "deterministic": all(entry["deterministic"] for entry in positive),
             "failure_cases": len(failure_cases),
             "failure_cases_passed": sum(1 for entry in failure_cases if entry["status"] == "pass"),
+            "asset_variation": asset_variation["status"],
+            "examples": len(example_suite["cases"]),
+            "examples_passed": sum(1 for entry in example_suite["cases"] if entry["status"] == "pass"),
             "status": status,
         },
     }
@@ -380,6 +489,8 @@ def main(argv=None):
                 ],
                 "negative": [{"case": entry["case"], "status": entry["status"]} for entry in negative],
                 "failure_cases": [{"case": entry["case"], "status": entry["status"]} for entry in failure_cases],
+                "asset_variation": asset_variation,
+                "example_suite": [{"case_id": entry["case_id"], "figures": entry["figures"], "status": entry["status"]} for entry in example_suite["cases"]],
                 "reconciliation": report["reconciliation"],
                 "report": args.report,
             },

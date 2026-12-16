@@ -83,6 +83,16 @@ python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--
 两臂都用同一个渲染器与同一个探针，区别只在输入：naive 臂按"整图重画"的输入构造（样式按图轮换、
 箭头退化为顺序链、长标签截断到 12 字符 + 省略号）。输出三项指标的每案例值与聚合值。
 
+## 示例案例（examples/）
+
+```
+python run_case.py --case examples/example_series_3fig.json --out <包外目录>/example_3fig
+python run_case.py --case examples/example_series_variant.json --out <包外目录>/example_variant
+```
+
+前者是 3 图、不同标签、CVD 调色板；后者是 2 图、`style_ref.font_family="Arial"` 字符串、
+不同字号与线宽，用来验证样式变体不会被误判，同时保留字体字符串回归。
+
 ## selftest/run_selftest.py
 
 ```
@@ -91,7 +101,8 @@ python selftest/run_selftest.py [--runs 3] [--report <包外路径>]
 
 每个案例跑 `--runs` 次，记录 `svg_hashes` 判等与四维状态；临时目录与报告都写在包外，默认报告路径是
 系统临时目录下的 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径。
-两个负例（缺素材声明、节点 id 重复）必须按预期报错，否则整体 `fail`。
+失败用例（缺图、数据列不一致、单位不一致）必须按预期报错；`asset_variation` 探针要求多余未使用素材
+保持 `status=ok`，被绘制但未声明的 `device` 报 `object 'device' is drawn but not declared in assets`。
 
 
 ## 新增用法（v1.2）

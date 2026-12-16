@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## v0.8.4
+
+- 补两组可运行示例：`examples/example_series_3fig.json`（3 图、不同标签、CVD 调色板）与
+  `examples/example_series_variant.json`（2 图、字符串字体 `Arial`、不同字号/线宽）。两者均无二进制，
+  解压后可直接用 `run_case.py` 复跑。
+- 自测新增 `asset_variation` 探针：多余但未使用的素材必须保持 `status=ok` / contract pass；
+  被绘制但未声明的 `device` 必须报 `object 'device' is drawn but not declared in assets`。
+- 字体字符串回归保持：`style_ref.font_family="Arial"` 输出 `font-family="Arial"`，
+  `style_params.parameters.font_family=["Arial"]`，不允许 `list("Arial")` 的逐字符序列。
+- 字体族比较改为 CSS 语义键：大小写与引号差异不误判（`Arial` = `arial`），不同 family
+  （如 `Microsoft YaHei UI`）仍失败；`selftest/run_global_style_tests.py` 增加大小写正例并保留 alias 反例。
+- `selftest/run_selftest.py` 新增 `example_suite`：2 图、3 图、样式变体三组示例完整渲染并校验。
+- 自测仍为 3 案例 × 3 轮，报告仍在包外；对账口径仍为包内全部文件，本版实测 50 文件。
+
 ## v0.8.3
 
 - 自测报告移出提交包：`selftest/run_selftest.py` 默认写到系统临时目录下的

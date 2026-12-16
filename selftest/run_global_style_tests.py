@@ -115,6 +115,32 @@ def run_case_mutations(tmp, name, case, figure_mutations, expected_prefix, base_
     }
 
 
+def run_style_variant_probe(tmp):
+    """A case spelling change is not a style drift.
+
+    `Arial` and `arial` are the same CSS font family.  The case still uses the
+    shipped style variant (single font string, custom palette, 10.5 pt node
+    size); only the rendered family's letter case changes.  The check must pass,
+    while a different family alias still fails in `font_family_alias` below.
+    """
+    case = PACKAGE_ROOT / "examples" / "example_series_variant.json"
+    out = tmp / "style_variant"
+    render(case, out)
+    touched = []
+    for svg in sorted((out / "figures").glob("*.svg")):
+        touched.append(mutate_font_family(svg, "arial"))
+    report = check(case, out)
+    return {
+        "id": "font_family_case_insensitive",
+        "case": str(case),
+        "mutations": touched,
+        "status": report["status"],
+        "failed": report["summary"]["failed_names"],
+        "expected": "pass",
+        "verdict": "pass" if report["status"] == "pass" else "fail",
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--report", default=str(DEFAULT_REPORT))
@@ -177,6 +203,7 @@ def main(argv=None):
                 base_name="base_four",
             )
         )
+        results.append(run_style_variant_probe(tmp))
 
     ok = results[0]["status"] == "pass" and all(item.get("verdict", "pass") == "pass" for item in results[1:])
     payload = {

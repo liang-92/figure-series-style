@@ -1,0 +1,75 @@
+{
+  "case_id": "g01-example-style-variant",
+  "task": "series_unify",
+  "canvas": {"width_px": 1000, "height_px": 560, "orientation": "landscape"},
+  "figures": [
+    {
+      "figure_id": "fig_1",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "n1", "object_id": "tissue", "label": "Tumour section"},
+            {"node_id": "n2", "object_id": "process", "label": "Dissociation"}
+          ],
+          "arrows": [{"from": "n1", "to": "n2", "relation": "process"}]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {"node_id": "n3", "object_id": "cell", "label": "Single cells"},
+            {"node_id": "n4", "object_id": "data", "label": "UMAP"}
+          ],
+          "arrows": [{"from": "n3", "to": "n4", "relation": "embed"}]
+        }
+      ]
+    },
+    {
+      "figure_id": "fig_2",
+      "panels": [
+        {
+          "panel_id": "a",
+          "nodes": [
+            {"node_id": "m1", "object_id": "cell_cluster", "label": "Cluster 3"},
+            {"node_id": "m2", "object_id": "molecule", "label": "Marker gene"}
+          ],
+          "arrows": [{"from": "m1", "to": "m2", "relation": "express"}]
+        },
+        {
+          "panel_id": "b",
+          "nodes": [
+            {"node_id": "m3", "object_id": "device", "label": "Validation assay"},
+            {"node_id": "m4", "object_id": "data", "label": "Fold change"}
+          ],
+          "arrows": [{"from": "m3", "to": "m4", "relation": "measure"}]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {"asset_id": "A_TISSUE", "object_id": "tissue", "symbol": "tissue", "count": 1, "role": "tissue block"},
+    {"asset_id": "A_PROC", "object_id": "process", "symbol": "process", "count": 1, "role": "dissociation step"},
+    {"asset_id": "A_CELL", "object_id": "cell", "symbol": "cell", "count": 1, "role": "single cell"},
+    {"asset_id": "A_CLUSTER", "object_id": "cell_cluster", "symbol": "cell_cluster", "count": 1, "role": "cell cluster"},
+    {"asset_id": "A_MOL", "object_id": "molecule", "symbol": "molecule", "count": 1, "role": "marker gene product"},
+    {"asset_id": "A_DEVICE", "object_id": "device", "symbol": "device", "count": 1, "role": "assay instrument"},
+    {"asset_id": "A_DATA", "object_id": "data", "symbol": "data", "count": 2, "role": "quantitative panel"}
+  ],
+  "style_ref": {
+    "palette_variant": "color",
+    "palette": {"primary": "#0B4F6C", "secondary": "#2A9D8F", "accent": "#E9C46A"},
+    "font_family": "Arial",
+    "font_scale_pt": {"node": 10.5},
+    "stroke_width_px": {"panel": 1.2, "node": 1.8, "arrow": 1.8},
+    "corner_radius_px": 6,
+    "padding_ratio": 0.06
+  },
+  "output_contract": {
+    "required_fields": {
+      "case_id": "string",
+      "figures": "list",
+      "dimensions": "object",
+      "limits": "list"
+    }
+  }
+}

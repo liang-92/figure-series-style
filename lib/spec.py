@@ -225,6 +225,21 @@ def normalize_font_family(value):
     return families
 
 
+def font_family_key(value):
+    """Comparable key for a CSS font stack.
+
+    CSS family names are case-insensitive and quoted/unquoted forms describe the
+    same family.  Use this key for equality; keep the original spelling in
+    reports.  Malformed character-split stacks return ``None`` so they can never
+    compare equal to a valid stack.
+    """
+    try:
+        names = normalize_font_family(value)
+    except SpecError:
+        return None
+    return tuple(name.casefold() for name in names)
+
+
 def resolve_style(case, frozen=None):
     """Merge case style_ref over the package default and record every defaulted key.
 

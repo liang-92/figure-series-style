@@ -55,6 +55,22 @@ def _distinct(values):
     return seen
 
 
+def _comparable(field, value):
+    """Comparison key for a style fact; keep the raw value for the report.
+
+    Font stacks are compared as CSS family names (case-insensitive, quotes
+    ignored), not as raw strings.  A quoted/unquoted or upper/lower spelling is
+    the same family; a genuinely different family is still a different key.
+    """
+    if field != "font_family":
+        return value
+    return [spec.font_family_key(item) for item in value]
+
+
+def _same_field(field, first, second):
+    return _comparable(field, first) == _comparable(field, second)
+
+
 def cross_figure_checks(probe_by_figure, has_reference=False):
     """Exact equality of fill / stroke width / font per object across figures."""
     checks = []
@@ -87,21 +103,24 @@ def cross_figure_checks(probe_by_figure, has_reference=False):
         for field in ("fill", "stroke", "stroke_width", "font_family", "font_size", "symbols"):
             per_figure = {}
             for figure_id, facts_list in figures.items():
-                values = [facts[field] for facts in facts_list]
+                values = [_comparable(field, facts[field]) for facts in facts_list]
                 per_figure[figure_id] = _distinct(values)
-            rendered = {figure_id: [value for value in values] for figure_id, values in per_figure.items()}
+            raw = {
+                figure_id: [facts[field] for facts in figures[figure_id]]
+                for figure_id in figures
+            }
             flattened = []
-            for figure_id in sorted(rendered):
-                for value in rendered[figure_id]:
+            for figure_id in sorted(per_figure):
+                for value in per_figure[figure_id]:
                     flattened.append(value)
             distinct = _distinct(flattened)
-            uniform = len(distinct) == 1 and all(len(rendered[figure_id]) == 1 for figure_id in rendered)
+            uniform = len(distinct) == 1 and all(len(per_figure[figure_id]) == 1 for figure_id in per_figure)
             checks.append(
                 {
                     "name": "series/object:%s/%s" % (object_id, field),
                     "status": "pass" if uniform else "fail",
                     "expected": "one value shared by every figure that draws %r" % object_id,
-                    "actual": rendered,
+                    "actual": raw,
                     "distinct_values": distinct,
                 }
             )
@@ -136,7 +155,12 @@ def global_style_checks(probe_by_figure):
             if key == "stroke_width":
                 values[figure_id] = sorted({round(float(value), 3) for value in probe["stroke_widths"]})
             elif key == "font_family":
-                values[figure_id] = sorted({family for family in probe["font_families"] if family})
+                keys = {
+                    spec.font_family_key(family)
+                    for family in probe["font_families"]
+                    if family
+                }
+                values[figure_id] = sorted(key for key in keys if key is not None)
             elif key == "font_size":
                 values[figure_id] = sorted({round(float(value), 2) for value in probe["font_sizes"]})
             elif key == "node_min_size":
@@ -221,7 +245,7 @@ def frozen_reference_checks(probe_by_figure, frozen_style, frozen_asset_map, sty
                 checks.append(
                     {
                         "name": "frozen/object:%s/%s" % (object_id, field),
-                        "status": "pass" if facts[field] == expected[field] else "fail",
+                        "status": "pass" if _same_field(field, facts[field], expected[field]) else "fail",
                         "expected": expected[field],
                         "actual": facts[field],
                         "figure": figure_id,

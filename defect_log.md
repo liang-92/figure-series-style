@@ -103,3 +103,9 @@
 | ID | 级别 | 现象 | 证据 | 修复 | 复测 |
 | --- | --- | --- | --- | --- | --- |
 | D32 | P0 | `selftest/reports/test_report.json` 在提交包内，自测运行会改写它，导致同一 zip 连跑两次的物理总字节与 SHA256 不一致；对账又排除该文件，平台按 zip 实际字节核对会对不上 | v0.8.2 冻结包物理 368,024 字节、对账 351,186 字节；解压后跑自测变为 368,173 字节 | `selftest/run_selftest.py` 的报告默认写到系统临时目录，并拒绝 `--report` 指向包内；自测工作目录也在包外创建并清理；包内删除 `test_report.json`；`reconciliation` 改为按包内全部文件重算，不排除任何文件 | 解压后连跑两次自测，包内文件数、总字节与 SHA256 均与冻结时一致；详见 `SUBMISSION.md` 对账行 |
+
+## 第八轮补强（D33）
+
+| ID | 级别 | 现象 | 证据 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D33 | P1 | 无随包示例素材；样式变体只有临时 case，无法证明不同图数、标签、字体族、颜色和字号不会被误判；素材多余/缺失也没有自测探针 | 平台反馈“无随包示例素材、样式冻结窗口窄”；自测此前只有 3 个 mock 正例 | 新增 `examples/example_series_3fig.json` 与 `examples/example_series_variant.json`；`selftest/run_selftest.py` 增加 `asset_variation` 探针，分别验证多余未使用素材保持通过、被绘制但未声明素材明确失败 | 两个示例 `EXIT=0`、`contract=pass`；变体 `font-family="Arial"`、`consistency_report.status=pass`、worst `fig_1` delta 0；`asset_variation.extra_asset.status=ok`、`missing_asset.detail=object 'device' is drawn but not declared in assets` |
