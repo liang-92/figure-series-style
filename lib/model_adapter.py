@@ -93,6 +93,8 @@ def build_prompt(figure, case, style, asset_map):
         [
             "[ROLE] Scientific figure illustrator",
             "[TASK] Redraw figure %s of case %s as SVG." % (figure["figure_id"], case["case_id"]),
+            "[STYLE LOCK]",
+            "- schematic scientific illustration only; keep flat solid color fills, clean outlines and simple vector-like glyphs; no photorealistic textures, no gradients, no shadows, no 3D rendering, no paper grain, no decorative background",
             "[HARD CONSTRAINTS]",
             "- canvas %dx%d px, orientation %s"
             % (

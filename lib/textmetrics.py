@@ -45,13 +45,41 @@ FONT_CANDIDATES = {
     "arial": ["C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/msttcorefonts/Arial.ttf"],
     "helvetica": ["/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/arial.ttf"],
     "nimbus sans": ["/usr/share/fonts/truetype/urw-base35/NimbusSans-Regular.otf"],
+    "dejavu sans": ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
 }
 
-FALLBACK_FONTS = ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/arial.ttf"]
+FALLBACK_FONTS = [
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+]
 
 CHAR_WORST = {' ': 0.3, '!': 0.31, '"': 0.44, '#': 0.64, '$': 0.59, '%': 0.89, '&': 0.87, "'": 0.26, '(': 0.33, ')': 0.33, '*': 0.46, '+': 0.74, ',': 0.28, '-': 0.43, '.': 0.28, '/': 0.43, '0': 0.59, '1': 0.59, '2': 0.59, '3': 0.59, '4': 0.59, '5': 0.59, '6': 0.59, '7': 0.59, '8': 0.59, '9': 0.59, ':': 0.28, ';': 0.28, '<': 0.74, '=': 0.74, '>': 0.74, '?': 0.56, '@': 1.03, 'A': 0.7, 'B': 0.67, 'C': 0.72, 'D': 0.76, 'E': 0.67, 'F': 0.61, 'G': 0.78, 'H': 0.77, 'I': 0.29, 'J': 0.5, 'K': 0.67, 'L': 0.56, 'M': 0.98, 'N': 0.81, 'O': 0.82, 'P': 0.67, 'Q': 0.82, 'R': 0.72, 'S': 0.67, 'T': 0.61, 'U': 0.75, 'V': 0.68, 'W': 1.02, 'X': 0.67, 'Y': 0.67, 'Z': 0.62, '[': 0.33, '\\': 0.42, ']': 0.33, '^': 0.74, '_': 0.56, '`': 0.33, 'a': 0.56, 'b': 0.64, 'c': 0.5, 'd': 0.64, 'e': 0.57, 'f': 0.35, 'g': 0.64, 'h': 0.62, 'i': 0.27, 'j': 0.27, 'k': 0.54, 'l': 0.27, 'm': 0.94, 'n': 0.62, 'o': 0.64, 'p': 0.64, 'q': 0.64, 'r': 0.38, 's': 0.5, 't': 0.37, 'u': 0.62, 'v': 0.52, 'w': 0.79, 'x': 0.51, 'y': 0.53, 'z': 0.5, '{': 0.33, '|': 0.27, '}': 0.33, '~': 0.74, '°': 0.41, '±': 0.74, '×': 0.74, '·': 0.33, 'μ': 0.63, '—': 1.08, '’': 1.0, '“': 1.0, '”': 1.0}
 
-_STATE = {"backend": "table:builtin", "path": None, "font": None, "cache": {}}
+_STATE = {"backend": "table:builtin", "path": None, "font": None, "cache": {}, "resolution": {}}
+
+
+def _family_for_path(path):
+    """Infer the family that owns a font file from the candidate table."""
+    target = os.path.normcase(os.path.normpath(str(path)))
+    for family, candidates in FONT_CANDIDATES.items():
+        for candidate in candidates:
+            if os.path.normcase(os.path.normpath(candidate)) == target:
+                return family
+    return pathlib.Path(path).stem
+
+
+def _resolution(requested, family, path, level, backend, tried, basis):
+    return {
+        "requested_stack": list(requested or []),
+        "resolved_family": family,
+        "resolved_path": path,
+        "fallback_level": level,
+        "backend": backend,
+        "tried": tried,
+        "basis": basis,
+    }
 
 
 def is_cjk(ch: str) -> bool:
@@ -84,36 +112,63 @@ def char_factor(ch: str) -> float:
     return 0.52
 
 
-def _resolve_font(font_family):
+def _resolve_font(font_family, tried=None):
     try:
         from PIL import ImageFont  # noqa: F401
     except Exception:  # noqa: BLE001 - Pillow absent means fallback metrics
-        return None
+        return None, None, "unavailable", "Pillow is not available; table:builtin metrics used"
     for family in font_family or []:
         key = family.strip().lower()
         for candidate in FONT_CANDIDATES.get(key, []):
+            if tried is not None:
+                tried.append(candidate)
             if os.path.exists(candidate):
-                return candidate
+                return candidate, family, "requested", "requested family file exists: %s" % candidate
+    known_requested = any(
+        str(family).strip().lower() in FONT_CANDIDATES for family in (font_family or [])
+    )
+    if known_requested:
+        return None, None, "table_builtin", (
+            "requested known font family file is not present on this host; "
+            "preserve requested font-family names and use table:builtin metrics"
+        )
     for candidate in FALLBACK_FONTS:
+        if tried is not None:
+            tried.append(candidate)
         if os.path.exists(candidate):
-            return candidate
-    return None
+            family = _family_for_path(candidate)
+            return candidate, family, "package_fallback", (
+                "requested font stack %r not found on this host; fell back to package FALLBACK_FONTS entry %s (%s)"
+                % (list(font_family or []), candidate, family)
+            )
+    return None, None, "table_builtin", "no requested or fallback font file exists; using table:builtin metrics"
 
 
 def configure(font_family):
     """Bind the module to a real font file when one can be opened."""
-    path = _resolve_font(font_family)
+    requested = list(font_family or [])
+    tried = []
+    path, family, level, basis = _resolve_font(requested, tried)
     if path is None:
-        _STATE.update({"backend": "table:builtin", "path": None, "font": None, "cache": {}})
+        resolution = _resolution(requested, None, None, level, "table:builtin", tried, basis)
+        _STATE.update({"backend": "table:builtin", "path": None, "font": None, "cache": {}, "resolution": resolution})
         return describe()
     from PIL import ImageFont
 
-    _STATE.update({"backend": "freetype:%s" % pathlib.Path(path).name, "path": path, "font": ImageFont, "cache": {}})
+    backend = "freetype:%s" % pathlib.Path(path).name
+    resolution = _resolution(requested, family, path, level, backend, tried, basis)
+    _STATE.update(
+        {"backend": backend, "path": path, "font": ImageFont, "cache": {}, "resolution": resolution}
+    )
     return describe()
 
 
 def describe():
-    return {"backend": _STATE["backend"], "path": _STATE["path"]}
+    return {
+        "backend": _STATE["backend"],
+        "path": _STATE["path"],
+        "resolution": dict(_STATE.get("resolution") or {}),
+    }
 
 
 def using_real_font():

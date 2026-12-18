@@ -168,7 +168,7 @@ def measure(case, invariants, style_paths, style):
     }
 
 
-def compare(case_paths, workdir, report_path=None):
+def compare(case_paths, workdir, report_path=None, frozen=None):
     if isinstance(case_paths, (str, pathlib.Path)):
         case_paths = [case_paths]
     workdir = pathlib.Path(workdir)
@@ -178,7 +178,7 @@ def compare(case_paths, workdir, report_path=None):
 
     per_case = []
     for index, case_path in enumerate(case_paths):
-        per_case.append(_compare_one(case_path, workdir / ("case_%02d" % index)))
+        per_case.append(_compare_one(case_path, workdir / ("case_%02d" % index), frozen=frozen))
 
     aggregate = {"skill": {}, "naive": {}, "gain": {}}
     for arm in ("skill", "naive", "gain"):
@@ -188,6 +188,7 @@ def compare(case_paths, workdir, report_path=None):
 
     report = {
         "cases": [entry["case_id"] for entry in per_case],
+        "frozen_source": str(frozen) if frozen else None,
         "simulation_note": (
             "naive arm = same renderer fed the inputs of a from-scratch re-draw "
             "(no frozen style, sequential arrows, labels re-written and truncated). "
@@ -205,12 +206,18 @@ def compare(case_paths, workdir, report_path=None):
     return report
 
 
-def _compare_one(case_path, workdir):
+def _compare_one(case_path, workdir, frozen=None):
     case = spec.load_case(case_path)
-    style = spec.resolve_style(case)
+    if frozen:
+        snapshot = spec.load_frozen_snapshot(frozen)
+        style = spec.resolve_style(case, frozen=snapshot["style"])
+        asset_map = spec.build_asset_map(case, spec.load_symbols(), frozen=snapshot["asset_map"])
+    else:
+        style = spec.resolve_style(case)
+        asset_map = spec.build_asset_map(case, spec.load_symbols())
     invariants = spec.build_invariants(case)
-    asset_map = spec.build_asset_map(case, spec.load_symbols())
     symbol_by_object = {entry["object_id"]: entry["symbol"] for entry in asset_map["entries"]}
+    naive_source_style = style if not frozen else spec.resolve_style(case)
 
     skill_paths = {}
     for figure in case["figures"]:
@@ -224,7 +231,7 @@ def _compare_one(case_path, workdir):
     naive_figures = [naive_figure(figure) for figure in case["figures"]]
     naive_paths = {}
     for index, figure in enumerate(naive_figures):
-        variant_style = naive_style(style, index)
+        variant_style = naive_style(naive_source_style, index)
         plan = layout_engine.build_figure(figure, case, variant_style, symbol_by_object)
         text = svg_writer.render_svg(plan, variant_style)
         path = workdir / "naive" / ("%s.svg" % figure["figure_id"])
@@ -236,6 +243,8 @@ def _compare_one(case_path, workdir):
     naive_metrics = measure(case, invariants, naive_paths, style)
     return {
         "case_id": case["case_id"],
+        "skill_style_reused_from_frozen": bool(style.get("reused_from_frozen")),
+        "skill_style_digest": svg_writer.style_digest(style),
         "skill": {key: value for key, value in skill_metrics.items() if key != "observations"},
         "naive": {key: value for key, value in naive_metrics.items() if key != "observations"},
         "gain": {
@@ -252,10 +261,11 @@ def main(argv=None):
     parser.add_argument("--case", required=True, nargs="+", help="one or more case files")
     parser.add_argument("--workdir", default="tmp/baseline")
     parser.add_argument("--report", default=None)
+    parser.add_argument("--frozen", default=None, help="frozen series snapshot used by the skill arm")
     args = parser.parse_args(argv)
 
     try:
-        report = compare(args.case, args.workdir, args.report)
+        report = compare(args.case, args.workdir, args.report, frozen=args.frozen)
     except spec.SpecError as exc:
         print(json.dumps({"status": "spec_error", "message": str(exc)}, ensure_ascii=False))
         return 2

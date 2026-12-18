@@ -92,50 +92,91 @@ def validate_case(case, source="case"):
                             "%s/%s/%s: arrow endpoint %r is not a node of this panel"
                             % (source, figure_id, panel.get("panel_id"), arrow.get(end))
                         )
-    _validate_data_contract(case, source)
+    # Data bindings are optional evidence, not a structural gate.  Their
+    # inconsistencies are collected by `collect_data_anomalies()` after the
+    # case loads, recorded as anomalies, and degrade the run without blocking
+    # the normal figures from being rendered and checked.
 
 
-def _as_positive_int(value, where):
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise SpecError("%s: sample_size must be a positive integer" % where)
-    return value
+def _is_positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _validate_data_contract(case, source):
-    """Optional data bindings must be internally consistent when they are declared.
+def _anomaly(code, figure_id, detail, **extra):
+    row = {
+        "code": code,
+        "figure_id": figure_id,
+        "detail": detail,
+        "severity": "degrade",
+        "action": "recorded_and_degraded",
+    }
+    row.update(extra)
+    return row
 
-    The contract is intentionally opt-in: old cases without `data_source` remain
-    valid.  Once a figure declares a table, every bound node must name a declared
-    column, and figures sharing a `schema_id` must use the same columns and units.
+
+def collect_data_anomalies(case):
+    """Return every data-contract anomaly without raising.
+
+    A case without `data_source` has no anomalies.  Once a figure declares a
+    table, column/unit/sample-size inconsistencies are recorded here so the
+    run can still deliver the figures and mark the result as degraded.
     """
+    anomalies = []
     schemas = {}
-    for figure in case["figures"]:
-        figure_id = figure["figure_id"]
+    for figure in case.get("figures") or []:
+        figure_id = figure.get("figure_id")
         data_source = figure.get("data_source")
         if data_source is None:
             continue
-        where = "%s/%s.data_source" % (source, figure_id)
         if not isinstance(data_source, dict):
-            raise SpecError("%s: must be an object" % where)
+            anomalies.append(
+                _anomaly("data_source_invalid", figure_id, "data_source must be an object")
+            )
+            continue
         columns = data_source.get("columns")
-        if not isinstance(columns, list) or not columns or not all(isinstance(item, str) and item.strip() for item in columns):
-            raise SpecError("%s: columns must be a non-empty list of strings" % where)
-        if len(set(columns)) != len(columns):
-            raise SpecError("%s: duplicate column names" % where)
-        sample_size = _as_positive_int(data_source.get("sample_size"), where)
+        valid_columns = (
+            isinstance(columns, list)
+            and bool(columns)
+            and all(isinstance(item, str) and item.strip() for item in columns)
+        )
+        if not valid_columns:
+            anomalies.append(
+                _anomaly(
+                    "data_source_invalid",
+                    figure_id,
+                    "data_source.columns must be a non-empty list of strings",
+                )
+            )
+            columns = []
+        elif len(set(columns)) != len(columns):
+            anomalies.append(
+                _anomaly("data_source_invalid", figure_id, "data_source.columns has duplicate names")
+            )
+        sample_size = data_source.get("sample_size")
+        if not _is_positive_int(sample_size):
+            anomalies.append(
+                _anomaly(
+                    "sample_size_invalid",
+                    figure_id,
+                    "sample_size must be a positive integer, got %r" % (sample_size,),
+                )
+            )
         units = data_source.get("units") or {}
-        if units and not isinstance(units, dict):
-            raise SpecError("%s: units must be an object keyed by column" % where)
+        if not isinstance(units, dict):
+            anomalies.append(
+                _anomaly("units_invalid", figure_id, "data_source.units must be an object keyed by column")
+            )
+            units = {}
         schema_id = str(data_source.get("schema_id") or data_source.get("table") or figure_id)
         schemas.setdefault(schema_id, []).append(
             {
                 "figure_id": figure_id,
-                "columns": columns,
+                "columns": [str(item) for item in columns],
                 "units": {str(key): str(value) for key, value in units.items()},
                 "sample_size": sample_size,
             }
         )
-        for panel in figure["panels"]:
+        for panel in figure.get("panels") or []:
             for node in panel.get("nodes") or []:
                 bindings = node.get("data")
                 if bindings is None:
@@ -143,29 +184,73 @@ def _validate_data_contract(case, source):
                 if isinstance(bindings, dict):
                     bindings = [bindings]
                 if not isinstance(bindings, list):
-                    raise SpecError("%s/%s/%s.data: must be an object or list" % (where, panel["panel_id"], node.get("node_id")))
+                    anomalies.append(
+                        _anomaly(
+                            "data_binding_invalid",
+                            figure_id,
+                            "%s/%s.data must be an object or list" % (panel.get("panel_id"), node.get("node_id")),
+                        )
+                    )
+                    continue
                 for binding in bindings:
                     if not isinstance(binding, dict) or not binding.get("column"):
-                        raise SpecError("%s/%s/%s.data: each binding needs a column" % (where, panel["panel_id"], node.get("node_id")))
+                        anomalies.append(
+                            _anomaly(
+                                "data_binding_invalid",
+                                figure_id,
+                                "%s/%s.data each binding needs a column" % (panel.get("panel_id"), node.get("node_id")),
+                            )
+                        )
+                        continue
                     column = str(binding["column"])
-                    if column not in columns:
-                        raise SpecError(
-                            "%s/%s/%s.data: column %r is not in data_source.columns %s"
-                            % (where, panel["panel_id"], node.get("node_id"), column, columns)
+                    if columns and column not in columns:
+                        anomalies.append(
+                            _anomaly(
+                                "data_column_not_declared",
+                                figure_id,
+                                "%s/%s.data: column %r is not in data_source.columns %s"
+                                % (panel.get("panel_id"), node.get("node_id"), column, columns),
+                                column=column,
+                                node_id=node.get("node_id"),
+                            )
                         )
                     if "value" in binding:
                         try:
                             float(binding["value"])
                         except (TypeError, ValueError):
-                            raise SpecError("%s/%s/%s.data: value for %r must be numeric" % (where, panel["panel_id"], node.get("node_id"), column))
-                    if "n" in binding:
-                        _as_positive_int(binding["n"], "%s/%s/%s.data.n" % (where, panel["panel_id"], node.get("node_id")))
+                            anomalies.append(
+                                _anomaly(
+                                    "data_value_invalid",
+                                    figure_id,
+                                    "%s/%s.data: value for %r must be numeric"
+                                    % (panel.get("panel_id"), node.get("node_id"), column),
+                                    column=column,
+                                    node_id=node.get("node_id"),
+                                )
+                            )
+                    if "n" in binding and not _is_positive_int(binding["n"]):
+                        anomalies.append(
+                            _anomaly(
+                                "sample_size_invalid",
+                                figure_id,
+                                "%s/%s.data.n must be a positive integer, got %r"
+                                % (panel.get("panel_id"), node.get("node_id"), binding["n"]),
+                                column=column,
+                                node_id=node.get("node_id"),
+                            )
+                        )
                     unit = binding.get("unit")
                     expected_unit = units.get(column)
                     if unit is not None and expected_unit is not None and str(unit) != str(expected_unit):
-                        raise SpecError(
-                            "%s/%s/%s.data: unit %r for column %r disagrees with data_source.units %r"
-                            % (where, panel["panel_id"], node.get("node_id"), unit, column, expected_unit)
+                        anomalies.append(
+                            _anomaly(
+                                "data_unit_mismatch",
+                                figure_id,
+                                "%s/%s.data: unit %r for column %r disagrees with data_source.units %r"
+                                % (panel.get("panel_id"), node.get("node_id"), unit, column, expected_unit),
+                                column=column,
+                                node_id=node.get("node_id"),
+                            )
                         )
 
     for schema_id, entries in schemas.items():
@@ -174,26 +259,45 @@ def _validate_data_contract(case, source):
             if entry["columns"] != reference["columns"]:
                 missing = sorted(set(reference["columns"]) - set(entry["columns"]))
                 extra = sorted(set(entry["columns"]) - set(reference["columns"]))
-                raise SpecError(
-                    "data_column_mismatch in schema %r: %s has %s, %s has %s (missing=%s, extra=%s)"
-                    % (
-                        schema_id,
-                        reference["figure_id"],
-                        reference["columns"],
+                anomalies.append(
+                    _anomaly(
+                        "data_column_mismatch",
                         entry["figure_id"],
-                        entry["columns"],
-                        missing,
-                        extra,
+                        "schema %r: %s has %s, %s has %s (missing=%s, extra=%s)"
+                        % (
+                            schema_id,
+                            reference["figure_id"],
+                            reference["columns"],
+                            entry["figure_id"],
+                            entry["columns"],
+                            missing,
+                            extra,
+                        ),
+                        schema_id=schema_id,
+                        reference_figure=reference["figure_id"],
+                        columns=entry["columns"],
+                        missing=missing,
+                        extra=extra,
                     )
                 )
-            for column in reference["columns"]:
+            for column in sorted(set(reference["columns"]) & set(entry["columns"])):
                 first = reference["units"].get(column)
                 second = entry["units"].get(column)
                 if first is not None and second is not None and first != second:
-                    raise SpecError(
-                        "data_unit_mismatch in schema %r, column %r: %s has %r, %s has %r"
-                        % (schema_id, column, reference["figure_id"], first, entry["figure_id"], second)
+                    anomalies.append(
+                        _anomaly(
+                            "data_unit_mismatch",
+                            entry["figure_id"],
+                            "schema %r, column %r: %s has %r, %s has %r"
+                            % (schema_id, column, reference["figure_id"], first, entry["figure_id"], second),
+                            schema_id=schema_id,
+                            reference_figure=reference["figure_id"],
+                            column=column,
+                            expected_unit=first,
+                            actual_unit=second,
+                        )
                     )
+    return anomalies
 
 
 def normalize_font_family(value):
@@ -250,9 +354,11 @@ def resolve_style(case, frozen=None):
     if frozen is not None:
         style = json.loads(json.dumps(frozen))
         style["defaulted_keys"] = []
+        style["defaulted_entries"] = []
         style["reused_from_frozen"] = True
         case_style = case.get("style_ref") or {}
         style["case_style_keys"] = sorted(str(key) for key in case_style.keys())
+        style["requested_font_family"] = list(style.get("requested_font_family") or style["font_family"])
         for key in ("palette_variant", "dpi", "corner_radius_px", "padding_ratio", "text_width_safety"):
             if key in case_style and case_style[key] != style.get(key):
                 raise SpecError(
@@ -293,6 +399,7 @@ def resolve_style(case, frozen=None):
         "axis_tick_strategy": case_style.get("axis_tick_strategy", "auto"),
     }
     style["case_style_keys"] = sorted(str(key) for key in case_style.keys())
+    style["requested_font_family"] = list(style["font_family"])
     style["font_scale_pt"].update(case_style.get("font_scale_pt") or {})
     style["stroke_width_px"].update(case_style.get("stroke_width_px") or {})
 
@@ -314,7 +421,82 @@ def resolve_style(case, frozen=None):
         defaulted.append("palette")
     style["defaulted_keys"] = sorted(defaulted)
     style["active"] = style["palette_variants"][style["palette_variant"]]
+    style["defaulted_entries"] = _default_entries(case_style, style)
     return _apply_metrics(style)
+
+
+def _default_entries(case_style, style):
+    """Record the concrete value and the basis of every style key taken from defaults."""
+    entries = []
+    seen = set()
+
+    def add(key, value, basis):
+        if key in seen:
+            return
+        seen.add(key)
+        entries.append(
+            {
+                "key": key,
+                "value": json.loads(json.dumps(value, ensure_ascii=False)),
+                "source": "configs/style_default.json",
+                "basis": basis,
+            }
+        )
+
+    top_level = (
+        ("palette_variant", "palette_variant"),
+        ("font_family", "font_family"),
+        ("dpi", "dpi"),
+        ("corner_radius_px", "corner_radius_px"),
+        ("padding_ratio", "padding_ratio"),
+        ("panel_gap_ratio", "panel_gap_ratio"),
+        ("arrow_head_px", "arrow_head_px"),
+        ("node_padding_px", "node_padding_px"),
+        ("node_min_width_px", "node_min_width_px"),
+        ("node_min_height_px", "node_min_height_px"),
+        ("text_width_safety", "text_width_safety"),
+        ("legend_position", "legend_position"),
+        ("axis_tick_strategy", "axis_tick_strategy"),
+    )
+    for key, field in top_level:
+        if key not in case_style:
+            add(key, style.get(field), "style_ref 缺键 %s；采用 configs/style_default.json 默认值" % key)
+
+    font_declared = case_style.get("font_scale_pt") or {}
+    for role, value in sorted((style.get("font_scale_pt") or {}).items()):
+        if role not in font_declared:
+            add(
+                "font_scale_pt.%s" % role,
+                value,
+                "style_ref.font_scale_pt 缺键 %s；采用 configs/style_default.json 默认字号阶梯值" % role,
+            )
+    stroke_declared = case_style.get("stroke_width_px") or {}
+    for role, value in sorted((style.get("stroke_width_px") or {}).items()):
+        if role not in stroke_declared:
+            add(
+                "stroke_width_px.%s" % role,
+                value,
+                "style_ref.stroke_width_px 缺键 %s；采用 configs/style_default.json 默认线宽值" % role,
+            )
+
+    declared_palette = case_style.get("palette")
+    if not isinstance(declared_palette, dict):
+        declared_palette = {}
+    if "palette" not in case_style:
+        add(
+            "palette",
+            style.get("active"),
+            "style_ref 缺 palette；采用 configs/style_default.json 的 %s 变体" % style.get("palette_variant"),
+        )
+    for key, value in sorted((style.get("active") or {}).items()):
+        if key not in declared_palette:
+            add(
+                "palette.%s" % key,
+                value,
+                "style_ref.palette 缺色键 %s；采用 configs/style_default.json 的 %s 变体默认值"
+                % (key, style.get("palette_variant")),
+            )
+    return entries
 
 
 def _apply_metrics(style):
@@ -324,6 +506,7 @@ def _apply_metrics(style):
     info = textmetrics.configure(style["font_family"])
     style["text_width_safety"] = textmetrics.effective_safety(style["text_width_safety"])
     style["metrics_backend"] = info["backend"]
+    style["font_resolution"] = info.get("resolution") or {}
     return style
 
 
@@ -332,7 +515,13 @@ def pt_to_px(pt, dpi):
 
 
 def font_stack(style):
-    return ", ".join("'%s'" % name if " " in name else name for name in normalize_font_family(style["font_family"]))
+    families = normalize_font_family(style["font_family"])
+    resolution = style.get("font_resolution") or {}
+    resolved = resolution.get("resolved_family")
+    if resolution.get("fallback_level") == "package_fallback" and resolved:
+        if resolved.casefold() not in {name.casefold() for name in families}:
+            families.append(resolved)
+    return ", ".join("'%s'" % name if " " in name else name for name in families)
 
 
 def canvas_of(case):

@@ -30,8 +30,18 @@ def esc(text):
     return "".join(out)
 
 
+PROVENANCE_KEYS = (
+    "defaulted_keys",
+    "defaulted_entries",
+    "requested_font_family",
+    "font_resolution",
+    "reused_from_frozen",
+    "case_style_keys",
+)
+
+
 def style_digest(style):
-    payload = {key: value for key, value in style.items() if key != "defaulted_keys"}
+    payload = {key: value for key, value in style.items() if key not in PROVENANCE_KEYS}
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:16]
 

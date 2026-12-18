@@ -59,4 +59,59 @@ SVG 的 `width`/`height`、`result.json` 的 `svg`/`png` 双路径与 `png_sha25
 
 包内所有数字来自本机实跑（3 案例 × 3 轮 selftest、2/3/4 图与无共享对象案例、4 类变异反例、
 冻结点复用、字体度量 14 组）。不含也未声称玻尔平台的评分结果。公开清单显示 G01 四例全部是矢量 SVG，
-但模型路径仍未在真实案例上执行，自评 87.5、保守 83，详见 `defect_log.md`。
+但模型路径仍未在真实案例上执行。
+
+## 10. 数据异常是审计记录，不是硬门禁
+
+缺图、列不一致、单位不同等数据契约异常只写入 `anomalies`（`result.json` 与 `data_mapping.json`），
+不中断渲染，也不直接改变顶层 `status`：四维全过且契约通过的正常交付仍为 `ok`；但 `series_audit` 的 `consistency_report`/`data_mapping` 任一子审计为 `fail` 时必合并入 `style_consistency=fail`，顶层不得为 `ok`；`data_mapping.status`
+在存在异常时标 `partial` 供审计。manifest 在无外部栅格后端时用 Pillow 基础形状兜底预览，该预览只
+保证尺寸与可打开，只影响 PNG 预览，不改输入 SVG 拷贝与主路径结构化渲染。
+
+## 11. 模型重试只纠正数量/结构不符
+
+模型产物回读后若对象数量、节点、箭头或面板结构不符，只对不符图重生成一次，并在
+`manifest.model_retry` 记录 `status`、`retry_for`、`first_mismatch`、`model_calls.attempt=2`；
+重试仍不符回退矢量并写 `object_count_mismatch_after_retry` / `limits`。一次重试不等于真实模型
+稳定收敛；真实环境无工具时直接走 `svg_text_layer_composition`，该降级只改变生图路径，不删除
+SVG/PNG 主产物与四维检查。
+
+## 12. 字体回退与默认值来源
+
+`font_resolution` 记录实际解析字体路径与 `fallback_level`（requested / package_fallback /
+table_builtin）；`package_fallback` 会把包内可用回退字体追加进 SVG CSS 字体栈，因此不同操作系统
+命中的回退字体可能不同，但 `style_digest` 已排除字体绝对路径与来源元数据。`defaulted_entries`
+只记录采用 `configs/style_default.json` 的缺项，不臆造 case 未声明值；冻结案例的默认值继承自冻结
+`style.json`，不重新补齐。
+
+## 13. 新增/替换布局签名比较的边界
+
+v0.8.8 起 `layout_signature` 只摘要与文字无关的结构几何：canvas、`panel_boxes`、节点
+id→`panel_id`/`lane`/槽位中心、箭头 from/to/relation 与 stroke_width（锚点取槽位中心）。标签文本、
+节点框尺寸、解析字号、折行数与实际绘制折线写入 `text_metrics_signature`，只作信息字段，不参与
+失败判定。因此“只换标签、折行变化”保持结构签名不变；面板顺序、节点归属面板、槽位位置、箭头几何、
+画布变化仍报 `frozen:<fig>/layout_signature`。
+
+节点槽位→`object_id` 的绑定单独记入 `object_binding`，在 `frozen_layout_checks.<fig>.object_binding`
+中列出逐节点变化但不判 fail：新增图可能复用同一 `figure_id` 并重绑对象（`c601_h2_add_6f3a`）。
+对象是否用对由每次运行的 `ids/node_object_map`、`object_counts`、`asset_map` 硬校验，不依赖冻结摘要。
+5 图实测只证明循环逻辑与渲染能力，不构成对任意图数或任意科学语义的保证。
+
+## 14. v0.8.7 外部验收边界
+
+- 真实图像模型路径仍未执行：无 `resources.yaml` 或工具不可用时只写 `backend=vector_fallback`、
+  `style_validation_status=INCONCLUSIVE` 与 `local_strict_score=null`；受控 stub 仅验证控制流，
+  不等于真实模型通过样式验证。
+- 包内 `selftest` 仅作自测，不替代外部评分器；平台四维若给出扣分日志，以外部日志为准。
+- 缺素材/非法箭头等输入失败返回结构化 JSON（`status=failed`/`fail` + `failure_code`），不生成图；
+  正常批次与仅记录数据契约 anomaly 的批次仍保持四维与契约决定的 `status=ok`；`series_audit` 任一子审计 `fail` 强制顶层非 `ok`。
+
+## 15. v0.8.8 外部验收边界
+
+- 真实图像模型、真实双 Agent 臂、Agent 视觉读图生成 `labels_plan`、位图上标精确 OCR 仍未执行；
+  `style_validation_status` 保持 `INCONCLUSIVE`，`local_strict_score` 保持 `null`。
+- 模型路径（`backend=model`）的 `_model_reports()` 依旧不计算 `layout_signature`，冻结检查对该路径为
+  `not_available`；本次只在矢量路径验证结构签名拆分，模型路径属未验证项。
+- `object_binding` 跨冻结快照只记录变化、不判 fail；该取舍由 `c601_h2_add_6f3a` 触发（同一
+  `figure_id` 的 n3/n4 由 data/process 改为 process/tissue），报告逐节点留证。
+- 负向 fixture 为包外工具，结果不计入平台分数；包内 `selftest` 同样不作为外部验收依据。

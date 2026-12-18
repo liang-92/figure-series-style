@@ -127,14 +127,16 @@ def cross_figure_checks(probe_by_figure, has_reference=False):
     return checks
 
 
-def global_style_checks(probe_by_figure):
+def global_style_checks(probe_by_figure, node_floor=None):
     """Series-wide style, independent of whether two figures share an object.
 
     The shared-object layer only fires when the same object appears twice. A series
     where each figure shows different objects would then skip consistency entirely,
     which is the most common series layout. This layer compares the style system
     itself: stroke width tiers, font family, font size ladder, palette mapping and
-    the primitive size floor.
+    the primitive size floor.  The floor is a lower bound: a node may be larger
+    than the floor because its label needs more room, but it may not shrink below
+    the configured minimum.
     """
     checks = []
     figure_ids = sorted(probe_by_figure)
@@ -186,11 +188,56 @@ def global_style_checks(probe_by_figure):
         ("stroke_width", "global/stroke_width_set", "identical stroke width tiers in every figure"),
         ("font_family", "global/font_family_set", "identical font family in every figure"),
         ("font_size", "global/font_size_set", "identical font size ladder in every figure"),
-        ("node_min_size", "global/node_size_floor", "identical primitive size floor in every figure"),
+        ("node_min_size", "global/node_size_floor", "minimum node box dimensions at or above the configured style floor in every figure"),
         ("arrowhead_size", "global/arrowhead_size_set", "identical arrowhead size in every figure"),
     ):
         values = _per_figure(key)
         distinct = _distinct(list(values.values()))
+        if key == "node_min_size":
+            floor = None
+            if isinstance(node_floor, (list, tuple)) and len(node_floor) == 2:
+                floor = [round(float(node_floor[0]), 2), round(float(node_floor[1]), 2)]
+            shortfalls = {}
+            all_pass = True
+            for figure_id, actual in values.items():
+                if not isinstance(actual, list) or len(actual) != 2 or actual is None:
+                    all_pass = False
+                    shortfalls[figure_id] = "missing_node_geometry"
+                    continue
+                if floor is not None:
+                    shortfall = {
+                        "width_px": round(max(0.0, floor[0] - float(actual[0])), 2),
+                        "height_px": round(max(0.0, floor[1] - float(actual[1])), 2),
+                    }
+                    shortfalls[figure_id] = shortfall
+                    if shortfall["width_px"] > 0.5 or shortfall["height_px"] > 0.5:
+                        all_pass = False
+                else:
+                    # Without an explicit floor, use the series minimum as the floor.
+                    finite = [item for item in values.values() if isinstance(item, list) and len(item) == 2]
+                    if finite:
+                        series_floor = [min(float(item[0]) for item in finite), min(float(item[1]) for item in finite)]
+                        shortfall = {
+                            "width_px": round(max(0.0, series_floor[0] - float(actual[0])), 2),
+                            "height_px": round(max(0.0, series_floor[1] - float(actual[1])), 2),
+                        }
+                        shortfalls[figure_id] = shortfall
+                        if shortfall["width_px"] > 0.5 or shortfall["height_px"] > 0.5:
+                            all_pass = False
+                    else:
+                        all_pass = False
+            checks.append(
+                {
+                    "name": label,
+                    "status": "pass" if all_pass and values else "fail",
+                    "expected": {"rule": expected, "floor_px": floor},
+                    "actual": values,
+                    "shortfalls": shortfalls,
+                    "distinct_values": distinct,
+                    "semantics": "floor_inequality_not_equality",
+                }
+            )
+            continue
         uniform = len(distinct) == 1
         checks.append(
             {

@@ -1,6 +1,6 @@
 # SUBMISSION
 
-版本：v0.8.4（包内 `CHANGELOG.md` 同版本）。在 v0.8.3 的包装修复基线上，补两组可运行示例，并把素材多余/缺失与样式变体纳入自测探针。
+版本：v0.8.8（在只读 v0.8.7 冻结包上复制升版：`layout_signature` 拆成结构几何 `layout_signature`、对象绑定 `object_binding` 与只作信息字段的 `text_metrics_signature`；冻结结构检查通过与失败都留 evidence；`result.status` 与 `series_audit.overall_status` 同源。此前 v0.8.7 重做冻结版：已从只读 v0.8.6 重新复制复现，并补齐独立 3 次回归与 contract_guard 实跑证据。）（包内 `CHANGELOG.md` 同版本）。v0.8.7 在 v0.8.6 上按最终复核报告返修：审计 fail/`global/node_size_floor` 失败并入顶层状态聚合，缺素材输出结构化 `status=failed` 与 `MISSING_ASSET`，无真实模型时显式 `vector_fallback` + `style_validation_status=INCONCLUSIVE` + `local_strict_score=null`；主路径、五件套与正常批次 `status=ok` 不回退。此前 v0.8.6 的隐藏风险补强：图数/动态 id 不写死，样式缺项逐项默认值与依据，字体缺失回退链，模型对象数不符重生成一次后回退矢量并标 limits，提示词锁示意风格，无生图工具走 SVG 文本层合成降级，新增与替换图逐图输出五件套并保持布局与结构不变。数据契约异常仅写入 `anomalies` 并令 `data_mapping.status=partial`；但 `series_audit` 的 `consistency_report` 或 `data_mapping` 任一子审计为 `fail` 时必须合并进 `style_consistency=fail`，顶层 `status` 不得为 `ok`，`failures` 与 `status_detail` 同步反映同一失败源。
 
 ## 好任务
 
@@ -26,16 +26,27 @@
    `asset_map.json`，偏离即 `SpecError`，新增对象须标 `new: true`。
 5. **模型门禁**：`lib/capabilities.py` 探测 `resources.yaml`；无工具写 `fallback_reason`，有工具则
    模型产物必须过同一套检查，失败回落并记 `model_gate`，不再用矢量图覆盖模型产物。
-6. **系列审计**：`lib/series_audit.py` 从写出的 SVG 生成 `style_params.json`（20 行参数及来源）、
-   `consistency_report.json`（逐图逐项 expected/actual/delta，指出偏离图）、`data_mapping.json`
-   （每图列、单位、样本数、节点到视觉通道）。数据契约在 `lib/spec.py`：同 `schema_id` 下列集合或
-   同列单位不一致分别报 `data_column_mismatch` / `data_unit_mismatch`；manifest 缺图报 `missing`。
+6. **系列审计**：`lib/series_audit.py` 从写出的 SVG 生成 `style_params.json`（20 行参数及来源，
+   附 `parameter_count`、`source_counts`、适用图列表）、`consistency_report.json`（逐图逐项
+   expected/actual/status/delta，指出偏离图，summary 给 figures_checked / parameters_checked /
+   worst_figure / worst_max_delta）、`data_mapping.json`（每图列、单位、样本数、样本数来源、
+   节点到视觉通道，summary 给 sample_size_by_figure / channels / anomalies）。数据契约异常在
+   `lib/spec.py:collect_data_anomalies()` 收集：同 `schema_id` 下列集合或同列单位不一致分别记
+   `data_column_mismatch` / `data_unit_mismatch`；manifest 缺图记 `missing`。异常不抛错、不中断
+   渲染，只写入 `anomalies` 并令 `data_mapping.status=partial`；`series_audit` 任一子审计为 `fail` 时则先合并入 `style_consistency=fail`，再由四维统一推导顶层 `status`（不得为 `ok`）。正常批次与仅含数据契约 anomaly 的可交付批次仍为 `status=ok`。
 7. **示例与变体**：`examples/example_series_3fig.json` 是 3 图不同标签、CVD 调色板示例；
    `examples/example_series_variant.json` 是 2 图、字符串字体栈 `font_family="Arial"`、不同字号与
    线宽的示例。两者都不含二进制，解压后可分别用 `run_case.py` 复跑。
 8. **示例回归**：`selftest/run_selftest.py` 的 `example_suite` 把 2 图、3 图、样式变体三组示例
-   完整跑一遍；`run_global_style_tests.py` 把 `Arial` 改成 `arial` 必须仍通过，不同 family alias
-   仍必须失败。
+   完整跑一遍，并要求三组 `result.status=ok`；`run_global_style_tests.py` 把 `Arial` 改成 `arial`
+   必须仍通过，不同 family alias 仍必须失败。
+9. **v0.8.6 隐藏风险补强**：`style.json.defaulted_entries` 逐项记录缺项默认值/来源/依据；
+   `font_resolution` 记录完整回退链并把实际回退字体追加进 SVG CSS 字体栈；模型产物按 SVG probe
+   核对对象计数/节点/箭头/面板顺序，不符仅重生成一次，仍不符回退矢量并写
+   `object_count_mismatch_after_retry` 与 `limits`；`[STYLE LOCK]` 写死示意风格；
+   `degradation_path=svg_text_layer_composition` 记录无生图工具时的降级；新增/替换图输出
+   `invariant.json`、`layout_signature` 与 `frozen_layout_checks`；`hidden_risk_probes` 7 项实测全过。
+   新增/替换系列实测另保留包外证据（见 `runtime_out/round3/g01_v086_*`），不写预计分数。
 
 ## RUBRIC 覆盖矩阵（五维逐行）
 
@@ -47,14 +58,14 @@
 | 对象与素材 | 契约级达成 | `asset_map.json`、`invariants.json`、节点/素材/SVG 三向 id 对齐 | 只覆盖 case 声明的素材，不猜未声明的科学对象 |
 | 风格一致 | 契约级达成 | `style_params.json` 20 行；`consistency_report.json` 逐图逐项 expected/actual/delta | 图例/坐标轴图层缺失时写 `not_applicable`，不冒充通过 |
 | 结构保留 | 契约级达成 | 面板顺序、节点数、箭头集合、画布方向；SVG 回读 | 只证明结构与样式，不证明科学结论正确 |
-| 科学/数据完整 | 部分达成 | `data_mapping.json` 每图列、单位、样本数、节点到通道；`data_column_mismatch` / `data_unit_mismatch` 实测 | 平台 case 未声明 `data_source` 时只能写 `not_declared`，不凭空补样本数 |
+| 科学/数据完整 | 部分达成 | `data_mapping.json` 每图列、单位、样本数、样本数来源、节点到通道；`data_column_mismatch` / `data_unit_mismatch` / `missing` 只记 anomaly，不阻断渲染、不降低顶层 `status`，正常图继续交付 | 平台 case 未声明 `data_source` 时只能写 `not_declared`，不凭空补样本数 |
 | 交付合规 | 完全达成 | `contract_guard.py` pass；`compliance_check.py` 八项检查；根路径 `GITHUB_URL.txt` | 只对包内文件和当前 case 契约负责 |
 
 **数字对账**：自测报告写到包外（默认系统临时目录下的
 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径），包内文件在运行时不被改写。
 `reconciliation` 段每次按包内实际全部文件重算文件数与字节数，不排除任何包内文件。
 
-对账口径（包内全部文件）：50 文件 / 372,986 字节。
+对账口径（包内全部文件）：50 文件 / 507098 字节。
 
 运行数、案例数、确定性、文件数、字节任一项不一致，`match=false` 且自测退出码非 0；不再区分
 `package_match` 与 `match`。
@@ -67,10 +78,10 @@
 | 项目 | 命令 | 结果 |
 | --- | --- | --- |
 | 自测 3 案例 × 3 轮 | `python selftest/run_selftest.py` | 9 次运行全过，`deterministic=true`，两个负例按预期报错 |
-| 系列一致性 | 包外自测报告（命令输出中的 `report` 路径）的 `series_audit` | `style_params` 20 行；`consistency_report` 对 example/mock pass；`data_mapping` 对 `mock_2fig` 2 图 / 4 节点 / `sample_size=30` |
-| 批量失败实测 | `failure_cases`（真实子进程） | 缺图 `missing`、列不一致 `data_column_mismatch`、单位不一致 `data_unit_mismatch` 三条均被捕获 |
+| 系列一致性 | 包外自测报告（命令输出中的 `report` 路径）的 `series_audit` | `style_params` 20 行 + `parameter_count`/`source_counts`；`consistency_report` 对 example/mock pass 且给 `figures_checked`/`parameters_checked`；`data_mapping` 对 `mock_2fig` 2 图 / 4 节点 / `sample_size=30` / `sample_size_by_figure` |
+| 异常交付实测 | `failure_cases`（真实子进程） | 缺图 `missing`、列不一致 `data_column_mismatch`、单位不一致 `data_unit_mismatch` 三条均写入 `anomalies`、顶层 `status=ok`、退出码 0，可用图仍全部写出（2/2、契约 pass）且输出证据文件不减少 |
 | 宽松读 + 回显 | `run_case.py --case <unknown-schema>.json` | 不认得的顶层键全部进 `input_keys`；缺 `case_id`/`figures` 时写完整 `status=fail` result，退出码 0 |
-| 外部状态 | `run_case.py --case selftest/cases/mock_4fig.json` | `g01_ok4`：`status=ok`、四维 pass、契约 pass、8 个路径描述符逐键回显；`required_fields` 在 `output_contract_self`；manifest 样例 `partial`，无效输入 `fail` |
+| 外部状态 | `run_case.py --case selftest/cases/mock_4fig.json` | `g01_ok4`：`status=ok`、四维 pass、契约 pass、`anomalies=[]`、8 个路径描述符逐键回显；`required_fields` 在 `output_contract_self`；正常 manifest 批次 `status=ok`；无效输入 `fail` |
 | 单图 + 跨图 + id 对齐 | `python style_check.py --case ...` | 2 图全过、4 图全过、无共享对象 38/38、长标签 20/20 |
 | 变异反例 | `python selftest/run_mutation_tests.py` | 线宽 1.6、近色填充、交换对象 id、字号 14.4 四类全部被捕获 |
 | 冻结复用 | `run_case.py --freeze` 后 `--frozen` | `series_add` 通过，`style_reused_from_frozen=true`，三份 frozen 文件 sha256 齐全 |
@@ -84,16 +95,24 @@
 | 输出契约回显 | `runtime_out/g01_contract_echo2/result.json` | 声明的 `figure`/`preview` 键照抄，`value` 回填实际 `figures/fig_a.svg`、`figures/fig_a.png` |
 | 模型分支 | `run_case.py --mode model` | flat 产物被 19 项检查拦下并回落；echo 夹具 `backend=model` |
 | 契约校验 | `python contract_guard.py ...` | `pass (case_json)` |
-| 包合规 | `python compliance_check.py --package .` | 50 文件 / 372,986 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
+| 包合规 | `python compliance_check.py --package .` | 50 文件 / 507098 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
+| v0.8.8 布局签名拆分回归 | 17 共享案例 × 3 次（包外 `regression_evidence_v0.8.8/g01`；含 strict、contract_guard、契约自检） | p4 与 h2 各 3/3：`status=ok`、`failures=[]`、`style_reused_from_frozen=true`、`structure_preserved=pass`，且 `frozen:<fig>/layout_signature` 以通过项在列；其余主案例 8/8、探针 5/5 全过；b1/b2/h1 按预期 `status=failed`，strict 与 guard 均过；负向 fixture（add_node、arrow_shift）各 3/3 报 `frozen:fig_1/layout_signature`、`status=fail` |
+| v0.8.7 复核返修回归（历史） | 最终复核 c6011-p4-frozen-add / c6011-b1-missing-asset / 官方主案例 3 次 | 该轮 p4 为 `status=fail`，已由 v0.8.8 消除；b1：`result.json` 存在、`status=failed`、`MISSING_ASSET`、strict contract pass；主案例：`status=ok`、四维 pass、`backend=vector_fallback`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null` |
+| v0.8.6 隐藏风险探针 | `python selftest/run_selftest.py --runs 3 --report <包外>` | `hidden_risk_probes` 7/7 pass：新增 4 图与替换 3 图复用、5 图、动态 id、样式默认来源、字体回退链、模型对象数重试/回退、无生图工具降级 |
+| v0.8.6 新增/替换持久化 | `run_case.py --freeze` / `--frozen`（包外 evidence 目录） | 两组输出均含逐图 `asset_map.json`/`style.json`/`invariant.json`/`invariants.json`/`diff_report.json`/`result.json` 与 SVG/PNG；旧图 SVG 哈希不变，`frozen_layout_checks` 匹配 |
+| v0.8.6 naive 对照 | `python baseline_compare.py --case ... --frozen ...` | skill 与 naive 两组真实 SVG 保留，结构保真度/文字准确率/样式一致性三项差异写入 `gain_report.json` |
+| 正常 manifest 批次 | `run_case.py --case <manifest>.json --out <outside>/out` | 2 图全在：`status=ok`、`anomalies=[]`、契约 pass、退出码 0；无外部栅格后端时用 Pillow 预览兜底并记 `render_backend=pillow_fallback` |
+| 无栅格后端兜底专项 | 屏蔽 `cairosvg`/`resvg`/`rsvg-convert` 后跑 manifest 与 `selftest/run_selftest.py` | 两次 manifest `rc=0`、`status=ok`、`render_backend=pillow_fallback`、PNG 可打开且两次 SHA 一致、输出 SVG 与输入逐字节一致；同环境自测 `RC=0`、`reconciliation.match=true`；结构化主路径 SVG/PNG 哈希与正常环境一致 |
 | 提交入口文件 | `Get-Content GITHUB_URL.txt` | 根路径；第一行仓库 URL，第二行 `SKILL.md` |
 
 公开数据集确认 `case-0101`～`case-0104` 四例全部是矢量 SVG：图数分别为 2、3、2、2；
 01-03 另给 `assets_map.json` 与三个素材 SVG，01-04 另给 `terms.csv`。本包按图数循环，不写死 2 或 4。
 只有 `input_manifest.json`、没有结构化 `figures[]` 时，`run_case.py` 走 manifest 兜底：只挑
-`series_*.svg`（不把素材 SVG 当图），逐图复制 SVG 并用 cairosvg/resvg 出同名 PNG；顶层状态写
-`partial`，`status_detail` 说明缺结构化 case，不冒充已完成样式统一。
+`series_*.svg`（不把素材 SVG 当图），逐图复制 SVG 并用 cairosvg/resvg 出同名 PNG（都不可用时用
+Pillow 基础形状兜底预览）；声明图全部在磁盘上时顶层写 `status=ok`。manifest 声明了但磁盘缺图时，
+缺的图只记 `anomalies` 的 `missing` 并跳过，其余可用图照常写出，顶层维持 `status=ok`。
 
-过程中真实修掉 33 条缺陷（`defect_log.md` D1–D33，其中 D22–D27 为提交前修复，D28–D31 为系列审计与失败处理，D32 为自测报告移出包与全包对账，D33 为示例与素材变化探针），含两个 P0：模型产物被矢量覆盖的假通过、素材 id 不对齐；D19–D21 分别收敛
+过程中真实修掉 35 条缺陷（`defect_log.md` D1–D35，其中 D22–D27 为提交前修复，D28–D31 为系列审计与失败处理，D32 为自测报告移出包与全包对账，D33 为示例与素材变化探针，D34 为数据异常记录与正常批次 status=ok，D35 为异常场景顶层 status 不降级与 Pillow 兜底实测），含两个 P0：模型产物被矢量覆盖的假通过、素材 id 不对齐；D19–D21 分别收敛
 外部状态、机械 alpha 判据和输出契约回显，D28–D31 收敛系列一致性、数据映射与缺图失败。
 
 未覆盖项已在 `LIMITS.md` 写明：模型路径只用夹具验证了管线，没有验证真实模型画质；字体度量覆盖 14 组

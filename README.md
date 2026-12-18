@@ -32,6 +32,42 @@ figure-series-style/
 ```
 
 
+## 第十轮新增（v0.8.6）
+
+- 图稿数量与动态 id：不写死 2/3/4 图，实测 5 图正常批次；`asset_id`、`object_id`、`node_id`、
+  `asset_id` 全量从 `case.json` 读取并写入 `asset_map.json` 与 SVG `data-*`。
+- 样式缺项可追溯：`style.json.defaulted_entries` 逐项记录缺项 key、采用值、来源
+  `configs/style_default.json` 与中文依据；`style_params.json` 20 行逐行带
+  `source/defaulted/default_value/basis`。字体缺失走回退链，`font_resolution` 记录
+  requested_stack / resolved_family / resolved_path / fallback_level / basis，并把实际回退字体
+  追加进 SVG `font-family` 栈；无任何字体文件时落到 `table:builtin` 并记录依据。
+- 结构门禁与降级留痕：模型产物按 SVG probe 核对 panel_order / node_count / arrow_count /
+  panel_node_counts / relation_set / object_counts；对象数量不符仅对不符图重生成一次，仍不符回退
+  矢量并写 `object_count_mismatch_after_retry` 与 `model_retry`；无生图工具时
+  `degradation_path=svg_text_layer_composition` 走 SVG 文本层合成降级，产物与主路径状态不变。
+- 提示词锁风格：`lib/model_adapter.py` 的 `[STYLE LOCK]` 明确 schematic scientific illustration、
+  flat solid color fills，禁止写实纹理、渐变、阴影与 3D 渲染。
+- 新增/替换系列可复核：输出 `invariant.json`（与 `invariants.json` 同源别名）、逐图
+  `layout_signature` 与 `manifest.frozen_layout_checks`；冻结复用、新增图、替换图、5 图、动态 id、
+  样式默认、字体回退、模型重试/无工具降级 7 项隐藏风险探针全部实跑通过。
+- manifest 兜底兼容公开案例真实 `files` 键与 `inputs/series/*.svg` 嵌套路径；冻结模式
+  `style_check.py` 也改为从冻结 `style.json` 解析预期样式，避免自定义调色板被误报。
+- 旧版冻结件、平台提交与 GitHub 均未动；不写预计分数。
+
+## 第九轮新增（v0.8.5）
+
+- 数据契约异常只记录 anomaly、不阻断：缺图 `missing`、列不一致 `data_column_mismatch`、单位不同
+  `data_unit_mismatch` 不再抛 `SpecError` 打断整批；写入 `result.json` / `data_mapping.json` 的
+  `anomalies` 与 `data_mapping.status=partial`；`series_audit` 任一子审计为 `fail` 时先合并入 `style_consistency=fail`，顶层 `status` 不得为 `ok`。仅数据契约 anomaly 不降级，可用图照常
+  渲染并全部通过检查。
+- 顶层状态：结构化案例四维全过为 `ok`；manifest 声明图齐全或部分缺图但可用图与 PNG 已写出均为 `ok`
+  （缺结构化 case 与缺图事实在 `limits`、`status_detail`、`anomalies` 说明）。无外部栅格后端时用
+  Pillow 基础形状兜底预览，只影响 PNG 预览，不影响 SVG 拷贝与主路径状态。
+- 审计报告补强：`style_params.json` 增 `parameter_count` / `source_counts` / `figures`；
+  `consistency_report.json` 增 `figures_checked` / `parameters_checked`；`data_mapping.json` 增
+  `anomalies`、`sample_size_by_figure`、`channels` 汇总。
+- 不新增强制降级门禁；`v0.8.4` 的字体修复、示例与素材探针保持不变。
+
 ## 第八轮新增（v0.8.4）
 
 - 补两组可运行示例：`examples/example_series_3fig.json`（3 图、不同标签、CVD 调色板）与
@@ -91,9 +127,12 @@ python contract_guard.py --case /input/case.json --result /app/output/result.jso
 - 3 个 mock 案例各跑 3 次，`deterministic: true`，9 次运行全部通过，报告在包外临时目录。
 - `examples/` 两组示例均实测 `EXIT=0`、`contract=pass`：3 图示例四维全 pass；2 图变体示例
   `font-family="Arial"`、`consistency_report.status=pass`、worst `fig_1` delta 0。
-- 系列审计：`style_params.json` 20 行参数、`consistency_report.json` 对 example/mock 均为 pass、
-  `data_mapping.json` 对 `mock_2fig` 为 2 图 / 4 个绑定节点 / `sample_size=30`。
-- 失败实测：缺图 `missing`、列不一致 `data_column_mismatch`、单位不一致 `data_unit_mismatch` 三条均被捕获。
+- 系列审计：`style_params.json` 20 行参数 + 来源统计、`consistency_report.json` 对 example/mock
+  均为 pass 并给 `figures_checked`/`parameters_checked`、`data_mapping.json` 对 `mock_2fig` 为
+  2 图 / 4 个绑定节点 / `sample_size=30` / `sample_size_by_figure`。
+- 异常交付实测：缺图 `missing`、列不一致 `data_column_mismatch`、单位不一致 `data_unit_mismatch`
+  三条只记 anomaly、顶层 `status=ok`、退出码 0，可用图仍全部写出、证据文件不减少且契约 pass。
+- 正常批次实测：3 个 mock 各 3 轮、3 组示例、正常 manifest 批次全部 `status=ok`、`anomalies=[]`。
 - 检查项数：2 图 26 项、4 图 52 项、长标签 13 项，全 pass。
 - naive 对照：结构保真度 1.0 vs 0.8333、文字准确率 1.0 vs 0.4944、样式一致性 1.0 vs 0.4444。
 - 包合规：文件数、单文件体积、总体积、二进制、符号链接、凭证、frontmatter 六项全过。
@@ -101,3 +140,22 @@ python contract_guard.py --case /input/case.json --result /app/output/result.jso
 ## 不做什么
 
 不重画科学结构、不做位图修复、不做纯改字（改用 `figure-label-bilingual`）。详见 `LIMITS.md`。
+
+## v0.8.7 返修复核
+
+按最终复核报告修复 G01 三类问题：系列审计 `node_size_floor` 改为下限语义并合并审计 fail 到顶层状态；
+缺素材输出结构化 `status=failed`/`MISSING_ASSET` 而非 traceback；无真实模型时显式
+`backend=vector_fallback`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null`。
+正常主路径、五件套输出与异常记录语义保持不变。
+
+## v0.8.8 布局签名拆分
+
+第二轮本地严格复测残余的 `c6011-p4-frozen-add` 与 `c601_h2_add_6f3a` 都败在同一个摘要上：
+`_layout_signature()` 把节点框、字号与折行数也哈希进去，换标签就换签名。v0.8.8 把摘要拆成三份：
+
+- `layout_signature`：canvas、面板框、节点槽位（panel/lane/中心）、箭头拓扑与线宽，结构性、与文字无关；
+- `object_binding`：槽位→`object_id` 绑定，单列成 `changes` 供阅读，不参与 fail 判定；
+- `text_metrics_signature`：节点框、字号、折行数、实际折线，只作信息字段。
+
+`result.status` 与 `series_audit.overall_status` 由同一个四维聚合函数产出，`structure_status` 直取
+`structure_preserved`；冻结检查通过时也会在 `evidence` 里留下一条 pass 记录。

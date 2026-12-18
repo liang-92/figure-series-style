@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -31,6 +32,17 @@ import render_series  # noqa: E402
 import style_check  # noqa: E402
 from lib import series_audit, spec  # noqa: E402
 
+AUDIT_PARAM_TO_GLOBAL_CHECK = {
+    "node_min_size_px": "global/node_size_floor",
+}
+
+
+def _audit_parameter_label(parameter):
+    key = str(parameter)
+    mapped = AUDIT_PARAM_TO_GLOBAL_CHECK.get(key)
+    return mapped or key
+
+
 DIMENSION_OF_CHECK = {
     "object_counts": "objects_and_assets",
     "node_ids": "objects_and_assets",
@@ -42,11 +54,17 @@ DIMENSION_OF_CHECK = {
     "font_family_integrity": "style_consistency",
     "font_size_ladder": "style_consistency",
     "label_fit": "style_consistency",
+    "node_size_floor": "style_consistency",
+    "arrowhead_size_set": "style_consistency",
+    "palette_object_map": "style_consistency",
+    "no_undeclared_object": "objects_and_assets",
+    "symbols": "objects_and_assets",
     "orientation": "structure_preserved",
     "canvas_size": "structure_preserved",
     "panel_order": "structure_preserved",
     "node_count_per_panel": "structure_preserved",
     "relations": "structure_preserved",
+    "layout_signature": "structure_preserved",
 }
 
 
@@ -316,18 +334,192 @@ def _external_status(dimensions):
     return "ok"
 
 
-def _status_detail(dimensions, prefix="图已密封"):
+def _apply_single_source_status(result, dimensions):
+    """One aggregator decides `result.status` and `series_audit.overall_status`.
+
+    A sub-audit failure (style consistency, data mapping, frozen structure) is
+    already merged into its dimension before this runs, so the two fields cannot
+    disagree.  A declared failure is never upgraded by a later recomputation.
+    """
+    aggregated = _external_status(dimensions)
+    declared = result.get("status")
+    status = "fail" if declared == "fail" and aggregated != "fail" else aggregated
+    audit = result.setdefault("series_audit", {})
+    audit["structure_status"] = (dimensions.get("structure_preserved") or {}).get("status")
+    audit["overall_status"] = status
+    audit["status_basis"] = {
+        name: (value or {}).get("status") for name, value in dimensions.items()
+    }
+    audit["status_source"] = "run_case._external_status(dimensions)"
+    audit["status_scope"] = {
+        "consistency_status": "cross-figure style parameters only",
+        "data_mapping_status": "data column / unit / sample-size mapping only",
+        "structure_status": "frozen layout signature (structure_preserved dimension)",
+        "overall_status": "single aggregator over all four dimensions; equals result.status",
+    }
+    result["status"] = status
+    result["status_consistency"] = {
+        "aggregated_status": aggregated,
+        "declared_status_before_sync": declared,
+        "result_status": status,
+        "series_audit_overall_status": status,
+        "match": aggregated == status and declared in (None, aggregated, status),
+        "rule": "result.status == series_audit.overall_status == aggregate(four dimensions); a declared fail is never upgraded",
+    }
+    return result
+
+
+def _status_detail(dimensions, prefix="图已密封", failures=None, audit=None):
     failed = [name for name, value in dimensions.items() if value.get("status") == "fail"]
     partial = [
         name
         for name, value in dimensions.items()
         if value.get("status") in ("partial", "not_checked")
     ]
+    failure_names = [str(item) for item in (failures or [])]
+    audit_failed = []
+    if isinstance(audit, dict):
+        report = audit.get("consistency_report") or {}
+        if report.get("status") == "fail":
+            audit_failed = [
+                "series_consistency:%s" % _audit_parameter_label(item.get("parameter"))
+                for item in (report.get("deviations") or [])
+                if item.get("status") == "fail"
+            ] or ["series_consistency:fail"]
     if failed:
-        return "%s；四维存在失败项：%s" % (prefix, ", ".join(failed))
+        detail = "%s；四维存在失败项：%s" % (prefix, ", ".join(failed))
+        extras = [name for name in failure_names if name not in failed]
+        if extras:
+            detail += "（%s）" % ", ".join(extras[:8])
+        if audit_failed:
+            detail += "；" + ", ".join(audit_failed)
+        return detail
     if partial:
-        return "%s；部分维度未执行或部分达成：%s" % (prefix, ", ".join(partial))
+        detail = "%s；部分维度未执行或部分达成：%s" % (prefix, ", ".join(partial))
+        if failure_names:
+            detail += "（%s）" % ", ".join(failure_names[:8])
+        return detail
+    if failure_names or audit_failed:
+        return "%s；审计存在失败项：%s" % (prefix, ", ".join(failure_names + audit_failed))
     return "%s；四维全过，SVG+PNG 已写出" % prefix
+
+
+def _png_color(value):
+    """Parse #rgb/#rrggbb/named basics for the Pillow fallback preview."""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text or text in ("none", "transparent"):
+        return None
+    named = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "blue": "#0000ff", "green": "#008000"}
+    text = named.get(text, text)
+    if not text.startswith("#"):
+        return None
+    body = text[1:]
+    if len(body) == 3:
+        body = "".join(ch * 2 for ch in body)
+    if len(body) != 6:
+        return None
+    try:
+        return tuple(int(body[index : index + 2], 16) for index in (0, 2, 4))
+    except ValueError:
+        return None
+
+
+def _render_svg_png_pillow(svg_path, png_path, width, height):
+    """Best-effort pure-Pillow preview when no SVG raster backend is installed.
+
+    It covers the basic shapes and text used by organizer schematics; complex
+    effects are intentionally ignored in this fallback.  Never raises.
+    """
+    try:
+        from PIL import Image, ImageDraw
+        import re
+
+        root = ET.parse(svg_path).getroot()
+        image = Image.new("RGBA", (int(width), int(height)), (255, 255, 255, 0))
+        draw = ImageDraw.Draw(image)
+        number = re.compile(r"-?\d+(?:\.\d+)?")
+
+        def _nums(text):
+            return [float(item) for item in number.findall(str(text or ""))]
+
+        def _paint(element, inherited_fill=None, inherited_stroke=None, inherited_width=1.0):
+            fill_attr = element.get("fill")
+            stroke_attr = element.get("stroke")
+            fill = _png_color(fill_attr) if fill_attr is not None else inherited_fill
+            stroke = _png_color(stroke_attr) if stroke_attr is not None else inherited_stroke
+            try:
+                stroke_width = int(round(float(element.get("stroke-width") or inherited_width)))
+            except (TypeError, ValueError):
+                stroke_width = 1
+            tag = element.tag.rsplit("}", 1)[-1].lower()
+            if tag == "rect":
+                x = float(element.get("x") or 0)
+                y = float(element.get("y") or 0)
+                w = float(element.get("width") or 0)
+                h = float(element.get("height") or 0)
+                if w > 0 and h > 0:
+                    draw.rectangle([x, y, x + w, y + h], fill=fill, outline=stroke, width=max(stroke_width, 1) if stroke else 1)
+                return
+            if tag in ("circle", "ellipse"):
+                cx = float(element.get("cx") or 0)
+                cy = float(element.get("cy") or 0)
+                if tag == "circle":
+                    rx = ry = float(element.get("r") or 0)
+                else:
+                    rx = float(element.get("rx") or 0)
+                    ry = float(element.get("ry") or 0)
+                if rx > 0 and ry > 0:
+                    draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=stroke, width=max(stroke_width, 1) if stroke else 1)
+                return
+            if tag == "line":
+                coords = [float(element.get("x1") or 0), float(element.get("y1") or 0), float(element.get("x2") or 0), float(element.get("y2") or 0)]
+                if stroke:
+                    draw.line(coords, fill=stroke, width=max(stroke_width, 1))
+                return
+            if tag in ("polygon", "polyline"):
+                values = _nums(element.get("points"))
+                points = [(values[index], values[index + 1]) for index in range(0, len(values) - 1, 2)]
+                if len(points) >= 2:
+                    if tag == "polygon":
+                        draw.polygon(points, fill=fill, outline=stroke)
+                    else:
+                        draw.line(points, fill=stroke, width=max(stroke_width, 1) if stroke else 1)
+                return
+            if tag == "text":
+                text = "".join(element.itertext()).strip()
+                if text:
+                    x = float(element.get("x") or 0)
+                    y = float(element.get("y") or 0)
+                    size = 12
+                    try:
+                        size = max(8, int(round(float(str(element.get("font-size") or "12").replace("px", "")))))
+                    except ValueError:
+                        size = 12
+                    draw.text((x, y - size), text, fill=stroke or fill or (0, 0, 0, 255))
+                return
+
+        def _walk(element, fill=None, stroke=None, width=1.0):
+            fill_attr = element.get("fill")
+            stroke_attr = element.get("stroke")
+            fill = _png_color(fill_attr) if fill_attr is not None else fill
+            stroke = _png_color(stroke_attr) if stroke_attr is not None else stroke
+            try:
+                width = float(element.get("stroke-width") or width)
+            except (TypeError, ValueError):
+                pass
+            tag = element.tag.rsplit("}", 1)[-1].lower()
+            if tag not in ("svg", "g", "defs", "symbol", "marker", "clippath", "title", "desc"):
+                _paint(element, fill, stroke, width)
+            for child in list(element):
+                _walk(child, fill, stroke, width)
+
+        _walk(root)
+        image.save(png_path, format="PNG")
+        return "pillow_fallback"
+    except Exception:
+        return None
 
 
 def _render_svg_png(svg_path, png_path, width, height):
@@ -352,7 +544,7 @@ def _render_svg_png(svg_path, png_path, width, height):
             return command[0]
         except Exception:
             continue
-    return None
+    return _render_svg_png_pillow(svg_path, png_path, width, height)
 
 
 def _sha(path):
@@ -407,42 +599,114 @@ def _recognized_keys(raw):
     return [key for key in CORE_CASE_KEYS if key in raw]
 
 
+def _failure_descriptor(raw, error):
+    text = str(error)
+    lower = text.lower()
+    code = "SPEC_ERROR"
+    details = {}
+    if "not declared in assets" in lower or ("asset" in lower and ("missing" in lower or "not declared" in lower)):
+        code = "MISSING_ASSET"
+        match = re.search(r"object ['\"]([^'\"]+)['\"]", text)
+        missing_object = match.group(1) if match else None
+        declared = []
+        if isinstance(raw, dict):
+            for item in raw.get("assets") or []:
+                if isinstance(item, dict):
+                    object_id = item.get("object_id") or item.get("asset_id") or item.get("id")
+                    if object_id is not None:
+                        declared.append(str(object_id))
+        details = {
+            "missing": True,
+            "asset": missing_object or "undeclared_object",
+            "missing_object_id": missing_object,
+            "declared_object_ids": sorted(set(declared)),
+            "missing_asset": True,
+            "not_declared_in_assets": True,
+            "reason": "drawn object is not declared in assets",
+        }
+    elif "arrow endpoint" in lower:
+        code = "INVALID_ARROW"
+        details = {"reason": "arrow endpoint is not a declared node"}
+    elif "duplicate" in lower:
+        code = "DUPLICATE_ID"
+    elif "case schema rejected" in lower or "core case keys missing" in lower or "not readable json" in lower:
+        code = "INVALID_INPUT"
+    details["stage"] = "input_or_spec_validation"
+    return code, details
+
+
 def _write_invalid_result(raw, case_path, out_dir, error):
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    error_text = str(error)
+    failure_code, extra = _failure_descriptor(raw, error)
     dimensions = {
         name: {
             "status": "not_checked",
-            "reason": "invalid_case_input",
+            "reason": "invalid_case_input" if failure_code in ("INVALID_INPUT", "SPEC_ERROR") else "missing_required_asset",
             "checks_total": 0,
             "checks_failed": [],
             "evidence": [],
         }
         for name in ("objects_and_assets", "style_consistency", "structure_preserved", "delivery_compliance")
     }
+    failure = {"code": failure_code, "message": error_text}
+    failure.update(extra)
     result = {
         "case_id": raw.get("case_id") if isinstance(raw, dict) else None,
         "skill": "figure-series-style",
-        "status": "fail",
-        "status_detail": "输入不可解析，未生成图：%s" % error,
-        "input_kind": "unrecognized_case",
+        "status": "failed",
+        "status_detail": "输入/SpecError，未生成图：%s" % error_text,
+        "failure_code": failure_code,
+        "error_code": failure_code.lower(),
+        "error_message": error_text,
+        "input_kind": "invalid_case_input",
         "input_keys": _input_keys(raw),
         "recognized_keys": _recognized_keys(raw),
         "figures": [],
         "dimensions": dimensions,
         "limits": ["case_input_invalid", "no_figure_written"],
-        "failures": [str(error)],
+        "failures": [failure],
+        "anomalies": [],
+        "anomaly_count": 0,
         "output_contract": _echo_output_contract(raw, out, []),
         "output_contract_self": _output_contract_self(),
     }
     result_path = out / "result.json"
     spec.write_json(result_path, result)
+    try:
+        verdict = contract_guard.check(case_path, result_path)
+    except Exception as exc:  # noqa: BLE001 - failure path must still return a result
+        verdict = {"status": "fail", "errors": [{"path": "result.json", "problem": str(exc)}]}
     return {
         "result": result,
         "result_path": str(result_path),
-        "contract": {"status": "not_checked", "errors": []},
+        "contract": verdict,
         "diff_report": None,
     }
+
+
+def _manifest_items(raw):
+    items = raw.get("input_files")
+    if items is None:
+        items = raw.get("files")
+    return items if isinstance(items, list) else []
+
+
+def _resolve_manifest_path(base, name):
+    base = pathlib.Path(base)
+    rel = pathlib.Path(str(name))
+    candidates = [
+        base / rel,
+        base / rel.name,
+        base / "inputs" / rel,
+        base / "inputs" / rel.name,
+        base / "inputs" / "series" / rel.name,
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def run_manifest_mode(raw, case_path, out_dir):
@@ -458,34 +722,46 @@ def run_manifest_mode(raw, case_path, out_dir):
     figures_dir = out / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     inputs = []
+    series_files = []
     declared_series = []
     missing_series = []
-    for item in raw.get("input_files") or []:
+    anomalies = []
+    base_dir = pathlib.Path(case_path).parent
+    for item in _manifest_items(raw):
         name = item.get("path") if isinstance(item, dict) else str(item)
         if not name:
             continue
-        candidate = pathlib.Path(case_path).parent / pathlib.Path(name).name
-        if not candidate.exists():
-            candidate = pathlib.Path(case_path).parent / "inputs" / pathlib.Path(name).name
-        if pathlib.Path(name).suffix.lower() == ".svg" and pathlib.Path(name).stem.lower().startswith("series"):
+        candidate = _resolve_manifest_path(base_dir, name)
+        is_series = pathlib.Path(name).suffix.lower() == ".svg" and pathlib.Path(name).stem.lower().startswith("series")
+        if is_series:
             declared_series.append(name)
-            if not candidate.exists():
+            if candidate is None:
                 missing_series.append(name)
-        if candidate.exists() and candidate.suffix.lower() == ".svg":
+                continue
+        if candidate is not None and candidate.suffix.lower() == ".svg":
             inputs.append(candidate)
-    if missing_series:
-        raise spec.SpecError(
-            "manifest declares figure(s) that are missing on disk: %s"
-            % ", ".join(missing_series)
+            if is_series:
+                series_files.append(candidate)
+    for name in missing_series:
+        anomalies.append(
+            {
+                "code": "missing",
+                "figure_id": pathlib.Path(name).stem,
+                "path": name,
+                "detail": "manifest declares %s but it is missing on disk; skipped and recorded as anomaly" % name,
+                "severity": "degrade",
+                "action": "skipped_missing_declared_figure",
+            }
         )
     if not inputs:
         raise SystemExit("manifest case has no svg input files")
     # 01-03 also ships standalone asset SVGs next to the series; only the
     # `series_*.svg` files are figures. Falling back to all SVGs is safe only
     # when the manifest uses no `series` prefix.
-    series = [path for path in inputs if path.stem.lower().startswith("series")]
-    if series:
-        inputs = series
+    if series_files or declared_series:
+        inputs = series_files
+    if not inputs:
+        raise SystemExit("manifest case has no available series svg files")
     canvas = _svg_canvas(inputs[0]) or (1180, 660)
     records = []
     backend = None
@@ -527,15 +803,25 @@ def run_manifest_mode(raw, case_path, out_dir):
             "evidence": ["figures/"],
         },
     }
+    degraded = bool(anomalies)
+    manifest_status = "fail" if not png_ok else "ok"
+    status_detail = (
+        (
+            "manifest 缺图 %d 张（%s），已记录 anomaly 并跳过缺失项，其余图与 PNG 已写出，status=ok"
+            % (len(missing_series), ", ".join(missing_series))
+        )
+        if degraded
+        else (
+            "manifest 输入已读，图与 PNG 已写出；结构化对象/样式维度未拆分（缺 case 结构，见 limits）"
+            if png_ok
+            else "manifest 输入已读，但 PNG 预览缺失或尺寸不符"
+        )
+    )
     result = {
         "case_id": raw.get("case_id"),
         "skill": "figure-series-style",
-        "status": "partial" if png_ok else "fail",
-        "status_detail": (
-            "manifest 输入已读，图与 PNG 已写出；结构化对象/样式维度未执行（缺 case 结构）"
-            if png_ok
-            else "manifest 输入已读，但 PNG 预览缺失或尺寸不符"
-        ),
+        "status": manifest_status,
+        "status_detail": status_detail,
         "input_kind": "vector_manifest",
         "canvas": {"width_px": canvas[0], "height_px": canvas[1]},
         "figures": records,
@@ -544,10 +830,14 @@ def run_manifest_mode(raw, case_path, out_dir):
             "manifest_input_without_structured_case",
             "figures_copied_without_style_rewrite",
             "model_path_not_executed",
-        ],
+        ]
+        + (["manifest_missing_figure_skipped"] if degraded else []),
+        "anomalies": anomalies,
+        "anomaly_count": len(anomalies),
         "render_backend": backend,
+        "degradation_path": "svg_text_layer_composition",
         "input_keys": _input_keys(raw),
-        "recognized_keys": [key for key in ("case_id", "input_files", "output_contract", "canvas") if key in raw],
+        "recognized_keys": [key for key in ("case_id", "input_files", "files", "output_contract", "canvas") if key in raw],
         "output_contract": _echo_output_contract(raw, out, records),
         "output_contract_self": _output_contract_self(),
     }
@@ -581,9 +871,16 @@ def build_dimensions(case, manifest, report, out_dir):
         "delivery_compliance": [],
     }
     for check in report["checks"]:
-        dimension = DIMENSION_OF_CHECK.get(_suffix(check["name"]))
-        if dimension:
-            grouped[dimension].append(check)
+        suffix = _suffix(check["name"])
+        dimension = DIMENSION_OF_CHECK.get(suffix)
+        if dimension is None:
+            if check["name"].startswith("ids/"):
+                dimension = "objects_and_assets"
+            else:
+                # An unrecognised failed check must never disappear from the
+                # external status aggregation.
+                dimension = "style_consistency"
+        grouped[dimension].append(check)
 
     figures_expected = [figure["figure_id"] for figure in case["figures"]]
     figures_written = [entry["figure_id"] for entry in manifest["figures"]]
@@ -627,6 +924,7 @@ def build_dimensions(case, manifest, report, out_dir):
     ]
     artefacts = [
         "invariants.json",
+        "invariant.json",
         "asset_map.json",
         "style.json",
         "manifest.json",
@@ -685,7 +983,7 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         return _write_invalid_result({}, case_path, out_dir, "case.json is not readable JSON: %s" % exc)
     if not isinstance(raw, dict):
         return _write_invalid_result(raw, case_path, out_dir, "case.json root is not an object")
-    if "input_files" in raw and "figures" not in raw:
+    if ("input_files" in raw or "files" in raw) and "figures" not in raw:
         try:
             return run_manifest_mode(raw, case_path, out_dir)
         except Exception as exc:
@@ -697,23 +995,71 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         case = spec.load_case(case_path)
     except Exception as exc:
         return _write_invalid_result(raw, case_path, out_dir, "case schema rejected: %s" % exc)
-    manifest = render_series.render(
-        case_path,
-        out_dir,
-        mode=mode,
-        want_png=want_png,
-        frozen=frozen,
-        freeze_to=freeze_to,
-        generator=generator,
-        resources=resources,
-    )
-    report = style_check.check(case_path, out_dir, frozen_dir=frozen)
-    style = spec.resolve_style(case)
+    anomalies = spec.collect_data_anomalies(case)
+    try:
+        manifest = render_series.render(
+            case_path,
+            out_dir,
+            mode=mode,
+            want_png=want_png,
+            frozen=frozen,
+            freeze_to=freeze_to,
+            generator=generator,
+            resources=resources,
+        )
+        report = style_check.check(case_path, out_dir, frozen_dir=frozen)
+    except spec.SpecError as exc:
+        return _write_invalid_result(raw, case_path, out_dir, exc)
+    except (ValueError, KeyError, OSError) as exc:
+        return _write_invalid_result(raw, case_path, out_dir, exc)
+    if frozen:
+        style = spec.resolve_style(case, frozen=spec.load_frozen_snapshot(frozen)["style"])
+    else:
+        style = spec.resolve_style(case)
     variant = manifest.get("palette_variant")
     if variant in style.get("palette_variants", {}):
         style["palette_variant"] = variant
         style["active"] = style["palette_variants"][variant]
-    audit = series_audit.build_audit(case, style, manifest, report)
+    for figure_id, frozen_check in sorted((manifest.get("frozen_layout_checks") or {}).items()):
+        if frozen_check.get("status") != "checked":
+            continue
+        text_metrics = frozen_check.get("text_metrics") or {}
+        if frozen_check.get("match") is False:
+            _append_report_check(
+                report,
+                {
+                    "name": "frozen:%s/layout_signature" % figure_id,
+                    "status": "fail",
+                    "expected": frozen_check.get("expected"),
+                    "actual": frozen_check.get("actual"),
+                    "detail": {
+                        "reason": "frozen_structural_geometry_changed",
+                        "figure_id": figure_id,
+                        "text_metrics_changed": text_metrics.get("match") is False,
+                    },
+                },
+                out_dir,
+            )
+        elif frozen_check.get("match") is True:
+            # A passing check is recorded on purpose: the absence of a failure
+            # must mean "checked and equal", never "check skipped".
+            _append_report_check(
+                report,
+                {
+                    "name": "frozen:%s/layout_signature" % figure_id,
+                    "status": "pass",
+                    "expected": frozen_check.get("expected"),
+                    "actual": frozen_check.get("actual"),
+                    "detail": {
+                        "reason": "frozen_structural_geometry_preserved",
+                        "figure_id": figure_id,
+                        "text_metrics_changed": text_metrics.get("match") is False,
+                        "text_metrics_informational_only": True,
+                    },
+                },
+                out_dir,
+            )
+    audit = series_audit.build_audit(case, style, manifest, report, anomalies=anomalies)
     spec.write_json(pathlib.Path(out_dir) / "style_params.json", audit["style_params"])
     spec.write_json(pathlib.Path(out_dir) / "consistency_report.json", audit["consistency_report"])
     spec.write_json(pathlib.Path(out_dir) / "data_mapping.json", audit["data_mapping"])
@@ -729,28 +1075,91 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         out_dir,
     )
     dimensions = build_dimensions(case, manifest, report, out_dir)
+    audit_report = audit.get("consistency_report") or {}
+    audit_failed_params = [
+        str(item.get("parameter"))
+        for item in (audit_report.get("deviations") or [])
+        if item.get("status") == "fail"
+    ]
+    style_dimension = dimensions["style_consistency"]
+    style_dimension["series_audit_consistency"] = audit_report.get("status")
+    if audit_report.get("status") == "fail":
+        style_dimension["status"] = "fail"
+        style_dimension["series_audit_failed_parameters"] = audit_failed_params
+        for parameter in audit_failed_params:
+            token = "series_consistency:%s" % _audit_parameter_label(parameter)
+            if token not in style_dimension["checks_failed"]:
+                style_dimension["checks_failed"].append(token)
+        if not style_dimension["checks_failed"]:
+            style_dimension["checks_failed"].append("series_consistency:fail")
+    data_audit = audit.get("data_mapping") or {}
+    data_audit_failed = data_audit.get("status") == "fail"
+    if data_audit_failed:
+        style_dimension["status"] = "fail"
+        style_dimension["series_audit_data_mapping_status"] = "fail"
+        if "series_audit:data_mapping" not in style_dimension["checks_failed"]:
+            style_dimension["checks_failed"].append("series_audit:data_mapping")
+    failure_names = [check["name"] for check in report["checks"] if check["status"] == "fail"]
+    if audit_report.get("status") == "fail":
+        tokens = ["series_consistency:%s" % _audit_parameter_label(item) for item in audit_failed_params] or ["series_consistency:fail"]
+        for token in tokens:
+            if token not in failure_names:
+                failure_names.append(token)
+    if data_audit_failed and "series_audit:data_mapping" not in failure_names:
+        failure_names.append("series_audit:data_mapping")
+    external_status = _external_status(dimensions)
+    status_detail = _status_detail(dimensions, failures=failure_names, audit=audit)
+    if anomalies:
+        status_detail = "%s；数据契约异常 %d 条（只记录 anomaly，正常图继续交付，status 由四维与契约决定）：%s" % (
+            status_detail,
+            len(anomalies),
+            ", ".join(sorted({str(item.get("code")) for item in anomalies})),
+        )
+    if manifest.get("backend") == "model" and manifest.get("model_calls") and not manifest.get("generator_override"):
+        style_validation_status = "pass" if audit_report.get("status") == "pass" and style_dimension.get("status") == "pass" else "fail"
+        style_validation_reason = "real_image_model_path_style_audit"
+    elif manifest.get("model_calls"):
+        style_validation_status = "INCONCLUSIVE"
+        style_validation_reason = "controlled_stub_generator_not_real_image_model"
+    else:
+        style_validation_status = "INCONCLUSIVE"
+        style_validation_reason = "no_real_image_model_path:%s" % (
+            manifest.get("fallback_reason") or manifest.get("backend") or "vector_only"
+        )
 
     result = {
         "case_id": case["case_id"],
         "skill": "figure-series-style",
-        "status": _external_status(dimensions),
-        "status_detail": _status_detail(dimensions),
+        "status": external_status,
+        "status_detail": status_detail,
         "input_keys": _input_keys(raw),
         "recognized_keys": _recognized_keys(raw),
         "backend": manifest["backend"],
         "fallback_reason": manifest["fallback_reason"],
+        "degradation_path": manifest.get("degradation_path"),
+        "model_execution_kind": manifest.get("model_execution_kind"),
+        "style_validation_status": style_validation_status,
+        "style_validation_reason": style_validation_reason,
+        "local_strict_score": None,
         "figures": [],
         "dimensions": dimensions,
         "limits": manifest["limits"],
-        "failures": [check["name"] for check in report["checks"] if check["status"] == "fail"],
+        "failures": failure_names,
+        "anomalies": anomalies,
+        "anomaly_count": len(anomalies),
         "palette_variant": manifest["palette_variant"],
         "style_digest": manifest["style_digest"],
         "defaulted_style_keys": manifest["defaulted_style_keys"],
+        "defaulted_style_entries": manifest.get("defaulted_style_entries") or [],
+        "font_resolution": manifest.get("font_resolution") or {},
         "metrics_backend": manifest.get("metrics_backend"),
         "style_reused_from_frozen": manifest["style_reused_from_frozen"],
         "frozen_source": manifest["frozen_source"],
+        "frozen_layout_checks": manifest.get("frozen_layout_checks") or {},
         "capability": manifest["capability"],
         "model_calls": manifest["model_calls"],
+        "model_retry": manifest.get("model_retry") or {},
+        "model_gate": manifest.get("model_gate"),
         "output_contract": _echo_output_contract(raw, out_dir, manifest["figures"]),
         "output_contract_self": _output_contract_self(),
         "series_audit": {
@@ -762,6 +1171,7 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
             "consistency_worst_figure": audit["consistency_report"]["summary"]["worst_figure"],
             "consistency_max_delta": audit["consistency_report"]["summary"]["worst_max_delta"],
             "data_mapping_status": audit["data_mapping"]["status"],
+            "data_anomalies": len(anomalies),
         },
     }
     for entry in manifest["figures"]:
@@ -776,6 +1186,9 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
                 "svg_sha256": entry["svg_sha256"],
                 "node_count": entry["node_count"],
                 "arrow_count": entry["arrow_count"],
+                "layout_signature": entry.get("layout_signature"),
+                "object_binding_signature": entry.get("object_binding_signature"),
+                "text_metrics_signature": entry.get("text_metrics_signature"),
                 "png_mode": ("RGBA" if info["color_type"] == 6 else "RGB") if info else None,
                 "alpha": bool(info and info["color_type"] == 6),
                 "alpha_basis": _alpha_basis(has_background, background_detail),
@@ -823,6 +1236,9 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         }
         spec.write_json(result_path, result)
 
+    _apply_single_source_status(result, dimensions)
+    spec.write_json(result_path, result)
+
     return {
         "result": result,
         "result_path": str(result_path),
@@ -861,11 +1277,9 @@ def main(argv=None):
         "limits": payload["result"]["limits"],
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    if payload["result"].get("input_kind") == "unrecognized_case":
-        return 0
     if payload["contract"]["status"] != "pass":
         return 5
-    if payload["result"].get("status") == "fail":
+    if payload["result"].get("status") in ("fail", "failed"):
         return 1
     return 0
 

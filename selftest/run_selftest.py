@@ -18,6 +18,7 @@ Exit codes:
 """
 
 import argparse
+import hashlib
 import json
 import pathlib
 import re
@@ -37,7 +38,7 @@ DEFAULT_REPORT = REPORT_ROOT / "test_report.json"
 
 import render_series  # noqa: E402
 import run_case  # noqa: E402
-from lib import spec  # noqa: E402
+from lib import spec, textmetrics  # noqa: E402
 
 POSITIVE_CASES = ("mock_2fig.json", "mock_4fig.json", "mock_long_label.json")
 NEGATIVE_CASES = (
@@ -61,6 +62,7 @@ def run_positive(case_path, workdir, runs):
             {
                 "run": index + 1,
                 "contract": payload["contract"]["status"],
+                "result_status": payload["result"].get("status"),
                 "dimensions": {name: value["status"] for name, value in payload["result"]["dimensions"].items()},
                 "failed_checks": payload["result"]["failures"],
                 "limits": payload["result"]["limits"],
@@ -73,6 +75,7 @@ def run_positive(case_path, workdir, runs):
     deterministic = all(entry == hashes[0] for entry in hashes)
     passed = all(
         entry["contract"] == "pass"
+        and entry.get("result_status") == "ok"
         and not entry["failed_checks"]
         and all(status != "fail" for status in entry["dimensions"].values())
         for entry in results
@@ -158,7 +161,8 @@ def _base_failure_case(case_id, columns_a, columns_b, units_a=None, units_b=None
     }
 
 
-def run_failure_case(name, payload, expected_fragment, files=None, work_root=None):
+def run_failure_case(name, payload, expected_fragment, files=None, work_root=None, expected_figures=2):
+    """An anomaly must be recorded, status stays ok, and every usable figure lands."""
     work_root = pathlib.Path(work_root or tempfile.gettempdir())
     root = work_root / ("_failure_" + name)
     out_dir = root / "out"
@@ -189,15 +193,27 @@ def run_failure_case(name, payload, expected_fragment, files=None, work_root=Non
     result_path = out_dir / "result.json"
     if result_path.is_file():
         result = json.loads(result_path.read_text(encoding="utf-8"))
+    anomalies = result.get("anomalies") or []
+    anomaly_text = json.dumps(anomalies, ensure_ascii=False)
+    figure_count = len(result.get("figures") or [])
+    contract_status = (result.get("contract") or {}).get("status")
     observed = " ".join(
         [
             str(result.get("status_detail", "")),
+            anomaly_text,
             " ".join(str(item) for item in result.get("failures") or []),
             completed.stdout,
             completed.stderr,
         ]
     )
-    matched = expected_fragment in observed and result.get("status") == "fail"
+    matched = (
+        expected_fragment in anomaly_text
+        and result.get("status") == "ok"
+        and figure_count == expected_figures
+        and completed.returncode == 0
+        and (name == "missing_figure" or contract_status == "pass")
+    )
+    output_files = sorted(path.relative_to(out_dir).as_posix() for path in out_dir.rglob("*") if path.is_file())
     record = {
         "case": name,
         "command": " ".join(command),
@@ -205,6 +221,10 @@ def run_failure_case(name, payload, expected_fragment, files=None, work_root=Non
         "expected": expected_fragment,
         "observed": observed.strip()[-1200:],
         "result_status": result.get("status"),
+        "figure_count": figure_count,
+        "anomaly_count": len(anomalies),
+        "anomaly_codes": [item.get("code") for item in anomalies],
+        "output_files": output_files,
         "result_failures": result.get("failures"),
         "result_path": str(result_path) if result_path.is_file() else None,
         "status": "pass" if matched else "fail",
@@ -299,7 +319,7 @@ def run_asset_variation_probe(work_root):
         detail = missing_error
         missing_payload = None
     missing_ok = (
-        missing_status == "fail"
+        missing_status in ("fail", "failed")
         and "device" in detail
         and "not declared" in detail
     )
@@ -332,11 +352,13 @@ def run_example_suite(work_root):
             record = {
                 "case_id": result["case_id"],
                 "figures": len(result.get("figures") or []),
+                "result_status": result.get("status"),
                 "contract": payload["contract"]["status"],
                 "dimensions": {name: value["status"] for name, value in result["dimensions"].items()},
                 "failures": result.get("failures") or [],
                 "status": "pass"
                 if payload["contract"]["status"] == "pass"
+                and result.get("status") == "ok"
                 and not (result.get("failures") or [])
                 and all(value["status"] != "fail" for value in result["dimensions"].values())
                 else "fail",
@@ -355,6 +377,784 @@ def run_example_suite(work_root):
     return {
         "cases": records,
         "status": "pass" if all(entry["status"] == "pass" for entry in records) else "fail",
+    }
+
+
+def _sha256_file(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def _with_ids(obj, **updates):
+    clone = json.loads(json.dumps(obj, ensure_ascii=False))
+    clone.update(updates)
+    return clone
+
+
+def _declared_counts(assets, figures):
+    occurrences = {}
+    for figure in figures:
+        for panel in figure.get("panels") or []:
+            for node in panel.get("nodes") or []:
+                occurrences[node["object_id"]] = occurrences.get(node["object_id"], 0) + 1
+    output = []
+    for asset in assets:
+        item = json.loads(json.dumps(asset, ensure_ascii=False))
+        if item.get("object_id") in occurrences:
+            item["count"] = occurrences[item.get("object_id")]
+        output.append(item)
+    return output
+
+
+def _build_add_full_case():
+    base = json.loads((SELFTEST_DIR / "cases" / "series_base_3fig.json").read_text(encoding="utf-8"))
+    extra = json.loads((SELFTEST_DIR / "cases" / "series_add_4th.json").read_text(encoding="utf-8"))
+    figures = list(base["figures"]) + list(extra["figures"])
+    assets = list(base["assets"])
+    used = {asset.get("object_id") for asset in assets}
+    for asset in extra["assets"]:
+        if asset.get("object_id") not in used:
+            assets.append(asset)
+            used.add(asset.get("object_id"))
+    return {
+        "case_id": "g01-series-add-full",
+        "task": "series_unify",
+        "canvas": base["canvas"],
+        "figures": figures,
+        "assets": _declared_counts(assets, figures),
+        "style_ref": base.get("style_ref") or {},
+        "output_contract": base.get("output_contract"),
+    }
+
+
+def _build_replace_case():
+    base = json.loads((SELFTEST_DIR / "cases" / "series_base_3fig.json").read_text(encoding="utf-8"))
+    clone = json.loads(json.dumps(base, ensure_ascii=False))
+    clone["case_id"] = "g01-series-replace-fig-c"
+    replacement = {
+        "c1": "T cell",
+        "c2": "Nest",
+        "c3": "Nest",
+        "c4": "Death",
+    }
+    replaced_labels = {}
+    for figure in clone["figures"]:
+        if figure["figure_id"] == "fig_c":
+            for panel in figure["panels"]:
+                for node in panel.get("nodes") or []:
+                    if node.get("node_id") in replacement:
+                        replaced_labels[node["node_id"]] = {
+                            "from": node.get("label"),
+                            "to": replacement[node["node_id"]],
+                        }
+                        node["label"] = replacement[node["node_id"]]
+    return clone, replaced_labels
+
+
+def _run_cli_case(case_path, out_dir, extra_args=None):
+    command = [
+        sys.executable,
+        "-B",
+        str(PACKAGE_ROOT / "run_case.py"),
+        "--case",
+        str(case_path),
+        "--out",
+        str(out_dir),
+    ] + list(extra_args or [])
+    completed = subprocess.run(
+        command,
+        cwd=str(PACKAGE_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    result_path = pathlib.Path(out_dir) / "result.json"
+    result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file() else {}
+    return {
+        "command": " ".join('"%s"' % part if " " in part else part for part in command),
+        "exit_code": completed.returncode,
+        "stdout": completed.stdout.strip(),
+        "stderr": completed.stderr.strip(),
+        "result": result,
+        "result_path": str(result_path),
+    }
+
+
+def _required_output_check(out_dir):
+    out = pathlib.Path(out_dir)
+    required = [
+        "invariants.json",
+        "invariant.json",
+        "asset_map.json",
+        "style.json",
+        "manifest.json",
+        "diff_report.json",
+        "result.json",
+        "style_params.json",
+        "consistency_report.json",
+        "data_mapping.json",
+    ]
+    present = {name: (out / name).is_file() for name in required}
+    files = sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file())
+    return {
+        "all_present": all(present.values()),
+        "present": present,
+        "output_count": len(files),
+        "files": files,
+    }
+
+
+def run_series_reuse_probe(work_root):
+    root = pathlib.Path(work_root) / "series_reuse"
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True, exist_ok=True)
+    base_path = SELFTEST_DIR / "cases" / "series_base_3fig.json"
+    add_case = _build_add_full_case()
+    add_path = root / "series_add_full.json"
+    add_path.write_text(json.dumps(add_case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    replace_case, replaced_labels = _build_replace_case()
+    replace_path = root / "series_replace_fig_c.json"
+    replace_path.write_text(json.dumps(replace_case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    add_snapshot = root / "add_frozen"
+    replace_snapshot = root / "replace_frozen"
+    add_base_out = root / "add_base_out"
+    add_out = root / "add_out"
+    replace_base_out = root / "replace_base_out"
+    replace_out = root / "replace_out"
+
+    add_base_run = _run_cli_case(base_path, add_base_out, ["--freeze", str(add_snapshot)])
+    add_run = _run_cli_case(add_path, add_out, ["--frozen", str(add_snapshot)])
+    replace_base_run = _run_cli_case(base_path, replace_base_out, ["--freeze", str(replace_snapshot)])
+    replace_run = _run_cli_case(replace_path, replace_out, ["--frozen", str(replace_snapshot)])
+
+    add_base_result = add_base_run["result"]
+    add_result = add_run["result"]
+    replace_base_result = replace_base_run["result"]
+    replace_result = replace_run["result"]
+    add_files = _required_output_check(add_out)
+    replace_files = _required_output_check(replace_out)
+
+    base_hashes = {item["figure_id"]: item["svg_sha256"] for item in add_base_result.get("figures") or []}
+    add_hashes = {item["figure_id"]: item["svg_sha256"] for item in add_result.get("figures") or []}
+    add_asset_map = json.loads((add_out / "asset_map.json").read_text(encoding="utf-8"))
+    add_frozen_asset_map = json.loads((add_snapshot / "asset_map.json").read_text(encoding="utf-8"))
+    frozen_entries = {entry["object_id"]: entry for entry in add_frozen_asset_map["entries"]}
+    add_entries = {entry["object_id"]: entry for entry in add_asset_map["entries"]}
+    reuse_ok_add = all(
+        add_entries[object_id].get("origin") == "frozen"
+        and add_entries[object_id].get("asset_id") == frozen_entries[object_id].get("asset_id")
+        and add_entries[object_id].get("symbol") == frozen_entries[object_id].get("symbol")
+        and add_entries[object_id].get("scientific_role") == frozen_entries[object_id].get("scientific_role")
+        for object_id in frozen_entries
+    )
+    new_ok_add = (
+        add_entries.get("reagent", {}).get("origin") == "new"
+        and add_entries.get("reagent", {}).get("asset_id") == "A_REAGENT"
+    )
+    add_existing_svg_unchanged = all(add_hashes.get(fid) == base_hashes.get(fid) for fid in base_hashes)
+    add_manifest = json.loads((add_out / "manifest.json").read_text(encoding="utf-8"))
+    add_invariants = json.loads((add_out / "invariant.json").read_text(encoding="utf-8"))
+    add_layout_checks = add_manifest.get("frozen_layout_checks") or {}
+    add_layout_ok = all(
+        add_layout_checks.get(fid, {}).get("match") is True for fid in ("fig_a", "fig_b", "fig_c")
+    ) and add_layout_checks.get("fig_e", {}).get("status") == "new_figure"
+    add_ok = (
+        add_run["exit_code"] == 0
+        and add_base_run["exit_code"] == 0
+        and add_result.get("status") == "ok"
+        and (add_result.get("contract") or {}).get("status") == "pass"
+        and len(add_result.get("figures") or []) == 4
+        and add_result.get("style_reused_from_frozen") is True
+        and add_files["all_present"]
+        and reuse_ok_add
+        and new_ok_add
+        and add_existing_svg_unchanged
+        and add_layout_ok
+        and len(add_invariants.get("figures") or []) == 4
+    )
+
+    replace_hashes = {item["figure_id"]: item["svg_sha256"] for item in replace_result.get("figures") or []}
+    replace_base_hashes = {
+        item["figure_id"]: item["svg_sha256"] for item in replace_base_result.get("figures") or []
+    }
+    replace_asset_map = json.loads((replace_out / "asset_map.json").read_text(encoding="utf-8"))
+    replace_frozen_asset_map = json.loads((replace_snapshot / "asset_map.json").read_text(encoding="utf-8"))
+    replace_entries = {entry["object_id"]: entry for entry in replace_asset_map["entries"]}
+    replace_frozen_entries = {entry["object_id"]: entry for entry in replace_frozen_asset_map["entries"]}
+    reuse_ok_replace = all(
+        replace_entries[object_id].get("origin") == "frozen"
+        and replace_entries[object_id].get("asset_id") == replace_frozen_entries[object_id].get("asset_id")
+        and replace_entries[object_id].get("symbol") == replace_frozen_entries[object_id].get("symbol")
+        and replace_entries[object_id].get("scientific_role")
+        == replace_frozen_entries[object_id].get("scientific_role")
+        for object_id in replace_frozen_entries
+    )
+    replace_unchanged_others = all(
+        replace_hashes.get(fid) == replace_base_hashes.get(fid) for fid in ("fig_a", "fig_b")
+    )
+    replace_changed_fig_c = replace_hashes.get("fig_c") != replace_base_hashes.get("fig_c")
+    replace_manifest = json.loads((replace_out / "manifest.json").read_text(encoding="utf-8"))
+    replace_invariants = json.loads((replace_out / "invariant.json").read_text(encoding="utf-8"))
+    replace_base_invariants = json.loads((replace_base_out / "invariant.json").read_text(encoding="utf-8"))
+    replace_layout_checks = replace_manifest.get("frozen_layout_checks") or {}
+    replace_layout_ok = all(
+        replace_layout_checks.get(fid, {}).get("match") is True
+        for fid in ("fig_a", "fig_b", "fig_c")
+    )
+    replace_fig_c_inv = next(
+        entry for entry in replace_invariants["figures"] if entry["figure_id"] == "fig_c"
+    )
+    base_fig_c_inv = next(
+        entry for entry in replace_base_invariants["figures"] if entry["figure_id"] == "fig_c"
+    )
+    structure_same = (
+        replace_fig_c_inv.get("panel_order") == base_fig_c_inv.get("panel_order")
+        and replace_fig_c_inv.get("node_count") == base_fig_c_inv.get("node_count")
+        and replace_fig_c_inv.get("arrow_count") == base_fig_c_inv.get("arrow_count")
+        and replace_fig_c_inv.get("panel_node_counts") == base_fig_c_inv.get("panel_node_counts")
+        and replace_fig_c_inv.get("relation_set") == base_fig_c_inv.get("relation_set")
+        and replace_fig_c_inv.get("layout_signature") == base_fig_c_inv.get("layout_signature")
+    )
+    replace_ok = (
+        replace_run["exit_code"] == 0
+        and replace_base_run["exit_code"] == 0
+        and replace_result.get("status") == "ok"
+        and (replace_result.get("contract") or {}).get("status") == "pass"
+        and len(replace_result.get("figures") or []) == 3
+        and replace_result.get("style_reused_from_frozen") is True
+        and replace_files["all_present"]
+        and reuse_ok_replace
+        and replace_unchanged_others
+        and replace_changed_fig_c
+        and replace_layout_ok
+        and structure_same
+    )
+    return {
+        "add": {
+            "command": add_run["command"],
+            "freeze_command": add_base_run["command"],
+            "exit_code": add_run["exit_code"],
+            "base_exit_code": add_base_run["exit_code"],
+            "case_id": add_result.get("case_id"),
+            "status": add_result.get("status"),
+            "contract": (add_result.get("contract") or {}).get("status"),
+            "figure_count": len(add_result.get("figures") or []),
+            "style_reused_from_frozen": add_result.get("style_reused_from_frozen"),
+            "existing_svg_hashes_unchanged": add_existing_svg_unchanged,
+            "asset_map_reuse": reuse_ok_add,
+            "new_asset_origin": new_ok_add,
+            "frozen_layout_checks": add_layout_checks,
+            "files": add_files,
+            "pass": add_ok,
+        },
+        "replace": {
+            "command": replace_run["command"],
+            "freeze_command": replace_base_run["command"],
+            "exit_code": replace_run["exit_code"],
+            "base_exit_code": replace_base_run["exit_code"],
+            "case_id": replace_result.get("case_id"),
+            "status": replace_result.get("status"),
+            "contract": (replace_result.get("contract") or {}).get("status"),
+            "figure_count": len(replace_result.get("figures") or []),
+            "style_reused_from_frozen": replace_result.get("style_reused_from_frozen"),
+            "replaced_labels": replaced_labels,
+            "replaced_figure_content_changed": replace_changed_fig_c,
+            "other_figures_svg_unchanged": replace_unchanged_others,
+            "asset_map_reuse": reuse_ok_replace,
+            "frozen_layout_checks": replace_layout_checks,
+            "structure_same_as_base": structure_same,
+            "files": replace_files,
+            "pass": replace_ok,
+        },
+        "status": "pass" if add_ok and replace_ok else "fail",
+    }
+
+
+def run_figure_count_probe(work_root):
+    root = pathlib.Path(work_root) / "figure_count"
+    root.mkdir(parents=True, exist_ok=True)
+    base = json.loads((SELFTEST_DIR / "cases" / "series_base_3fig.json").read_text(encoding="utf-8"))
+    figures = list(base["figures"])
+    template = json.loads(json.dumps(base["figures"][0], ensure_ascii=False))
+    for new_id in ("fig_d", "fig_e"):
+        duplicate = json.loads(json.dumps(template, ensure_ascii=False))
+        duplicate["figure_id"] = new_id
+        figures.append(duplicate)
+    payload = {
+        "case_id": "g01-five-figures",
+        "task": "series_unify",
+        "canvas": base["canvas"],
+        "figures": figures,
+        "assets": _declared_counts(base["assets"], figures),
+        "style_ref": base.get("style_ref") or {},
+        "output_contract": base.get("output_contract"),
+    }
+    case_path = root / "five_figures.json"
+    case_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out_dir = root / "out"
+    record = _run_cli_case(case_path, out_dir)
+    result = record["result"]
+    files = _required_output_check(out_dir)
+    figure_ids = [item["figure_id"] for item in result.get("figures") or []]
+    svg_count = len(list((out_dir / "figures").glob("*.svg")))
+    png_count = len(list((out_dir / "figures").glob("*.png")))
+    ok = (
+        record["exit_code"] == 0
+        and result.get("status") == "ok"
+        and (result.get("contract") or {}).get("status") == "pass"
+        and len(figure_ids) == 5
+        and figure_ids == ["fig_a", "fig_b", "fig_c", "fig_d", "fig_e"]
+        and svg_count == 5
+        and png_count == 5
+        and files["all_present"]
+        and all(item.get("layout_signature") for item in result.get("figures") or [])
+    )
+    return {
+        "command": record["command"],
+        "exit_code": record["exit_code"],
+        "status": result.get("status"),
+        "contract": (result.get("contract") or {}).get("status"),
+        "figures": figure_ids,
+        "svg_count": svg_count,
+        "png_count": png_count,
+        "output_files": files["output_count"],
+        "status_result": "pass" if ok else "fail",
+    }
+
+
+def run_dynamic_id_probe(work_root):
+    root = pathlib.Path(work_root) / "dynamic_ids"
+    root.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "case_id": "g01-dynamic-ids",
+        "canvas": {"width_px": 900, "height_px": 520, "orientation": "landscape"},
+        "figures": [
+            {
+                "figure_id": "plate_07",
+                "panels": [
+                    {
+                        "panel_id": "only",
+                        "nodes": [
+                            {"node_id": "n_custom", "object_id": "obj_lab_77", "label": "Sample A"},
+                            {"node_id": "n_device", "object_id": "obj_dev_42", "label": "Scanner"},
+                        ],
+                        "arrows": [{"from": "n_custom", "to": "n_device", "relation": "scan"}],
+                    }
+                ],
+            }
+        ],
+        "assets": [
+            {"asset_id": "AST-77", "object_id": "obj_lab_77", "symbol": "cell", "count": 1, "role": "custom cell"},
+            {"asset_id": "AST-42", "object_id": "obj_dev_42", "kind": "device", "count": 1, "role": "custom scanner"},
+        ],
+        "style_ref": {"font_family": "Arial"},
+    }
+    case_path = root / "case.json"
+    case_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out_dir = root / "out"
+    record = _run_cli_case(case_path, out_dir)
+    result = record["result"]
+    asset_map = json.loads((out_dir / "asset_map.json").read_text(encoding="utf-8"))
+    entries = {entry["object_id"]: entry for entry in asset_map["entries"]}
+    svg_text = (out_dir / "figures" / "plate_07.svg").read_text(encoding="utf-8")
+    ok = (
+        record["exit_code"] == 0
+        and result.get("status") == "ok"
+        and (result.get("contract") or {}).get("status") == "pass"
+        and entries.get("obj_lab_77", {}).get("asset_id") == "AST-77"
+        and entries.get("obj_dev_42", {}).get("asset_id") == "AST-42"
+        and entries.get("obj_lab_77", {}).get("symbol") == "cell"
+        and entries.get("obj_dev_42", {}).get("symbol") == "device"
+        and 'data-object-id="obj_lab_77"' in svg_text
+        and 'data-object-id="obj_dev_42"' in svg_text
+        and 'data-node-id="n_custom"' in svg_text
+        and 'data-node-id="n_device"' in svg_text
+    )
+    return {
+        "command": record["command"],
+        "exit_code": record["exit_code"],
+        "status": result.get("status"),
+        "contract": (result.get("contract") or {}).get("status"),
+        "asset_entries": [
+            {"asset_id": item.get("asset_id"), "object_id": item.get("object_id"), "symbol": item.get("symbol")}
+            for item in asset_map["entries"]
+        ],
+        "status_result": "pass" if ok else "fail",
+    }
+
+
+def run_style_provenance_probe(work_root):
+    root = pathlib.Path(work_root) / "style_provenance"
+    root.mkdir(parents=True, exist_ok=True)
+    case = json.loads((SELFTEST_DIR / "cases" / "mock_2fig.json").read_text(encoding="utf-8"))
+    case["case_id"] = "g01-style-provenance"
+    case["style_ref"] = {"font_family": "Arial", "font_scale_pt": {"node": 10.5}}
+    case_path = root / "case.json"
+    case_path.write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out_dir = root / "out"
+    record = _run_cli_case(case_path, out_dir)
+    result = record["result"]
+    style = json.loads((out_dir / "style.json").read_text(encoding="utf-8"))
+    style_params = json.loads((out_dir / "style_params.json").read_text(encoding="utf-8"))
+    entries = {entry["key"]: entry for entry in style.get("defaulted_entries") or []}
+    rows = {row["parameter"]: row for row in style_params.get("table") or []}
+    ok = (
+        record["exit_code"] == 0
+        and result.get("status") == "ok"
+        and (result.get("contract") or {}).get("status") == "pass"
+        and len(style_params.get("table") or []) == 20
+        and "font_scale_pt.title" in entries
+        and "palette.primary" in entries
+        and "stroke_width_px.panel" in entries
+        and all(
+            entry.get("value") is not None
+            and entry.get("source") == "configs/style_default.json"
+            and "configs/style_default.json" in str(entry.get("basis", ""))
+            for entry in entries.values()
+        )
+        and rows["typography.node"]["source"] == "style_ref.font_scale_pt"
+        and rows["typography.node"]["defaulted"] is False
+        and rows["typography.title"]["source"] == "package_default"
+        and rows["typography.title"]["defaulted"] is True
+        and rows["typography.title"].get("default_value") is not None
+        and "configs/style_default.json" in rows["typography.title"].get("basis", "")
+        and rows["legend.position"]["source"] == "package_default"
+        and rows["legend.position"]["defaulted"] is True
+        and rows["palette.primary"]["source"] == "package_default"
+        and rows["palette.primary"].get("default_value") is not None
+        and len(result.get("defaulted_style_entries") or []) == len(entries)
+    )
+    return {
+        "command": record["command"],
+        "exit_code": record["exit_code"],
+        "status": result.get("status"),
+        "contract": (result.get("contract") or {}).get("status"),
+        "defaulted_entry_count": len(entries),
+        "sample_entries": [
+            entries.get("font_scale_pt.title"),
+            entries.get("palette.primary"),
+            entries.get("stroke_width_px.panel"),
+        ],
+        "sample_rows": [
+            rows.get("typography.node"),
+            rows.get("typography.title"),
+            rows.get("legend.position"),
+            rows.get("palette.primary"),
+        ],
+        "status_result": "pass" if ok else "fail",
+    }
+
+
+def run_font_fallback_probe(work_root):
+    root = pathlib.Path(work_root) / "font_fallback"
+    root.mkdir(parents=True, exist_ok=True)
+    case = json.loads((SELFTEST_DIR / "cases" / "mock_2fig.json").read_text(encoding="utf-8"))
+    case["case_id"] = "g01-font-fallback"
+    case["style_ref"] = {
+        "palette_variant": "cvd",
+        "font_family": "NoSuchFontFamily9000, AlsoMissingFont",
+    }
+    case_path = root / "case.json"
+    case_path.write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out_dir = root / "out"
+    record = _run_cli_case(case_path, out_dir)
+    result = record["result"]
+    resolution = result.get("font_resolution") or {}
+    first_svg = (result.get("figures") or [{}])[0].get("svg") or ""
+    svg_text = (out_dir / first_svg).read_text(encoding="utf-8") if first_svg else ""
+    resolved_family = resolution.get("resolved_family") or ""
+    cli_ok = (
+        record["exit_code"] == 0
+        and result.get("status") == "ok"
+        and (result.get("contract") or {}).get("status") == "pass"
+        and resolution.get("fallback_level") == "package_fallback"
+        and str(resolution.get("resolved_path") or "") != ""
+        and resolution.get("requested_stack") == ["NoSuchFontFamily9000", "AlsoMissingFont"]
+        and str(result.get("metrics_backend") or "").startswith("freetype:")
+        and resolved_family
+        and resolved_family in svg_text
+    )
+    original_candidates = textmetrics.FONT_CANDIDATES
+    original_fallback = textmetrics.FALLBACK_FONTS
+    try:
+        textmetrics.FONT_CANDIDATES = {}
+        textmetrics.FALLBACK_FONTS = []
+        info = textmetrics.configure(["NoFontAtAll"])
+        table_resolution = info.get("resolution") or {}
+    finally:
+        textmetrics.FONT_CANDIDATES = original_candidates
+        textmetrics.FALLBACK_FONTS = original_fallback
+    table_ok = (
+        info.get("backend") == "table:builtin"
+        and table_resolution.get("fallback_level") == "table_builtin"
+        and table_resolution.get("resolved_path") is None
+    )
+    return {
+        "command": record["command"],
+        "exit_code": record["exit_code"],
+        "status": result.get("status"),
+        "contract": (result.get("contract") or {}).get("status"),
+        "font_resolution": resolution,
+        "metrics_backend": result.get("metrics_backend"),
+        "table_fallback": {"backend": info.get("backend"), "resolution": table_resolution},
+        "status_result": "pass" if cli_ok and table_ok else "fail",
+    }
+
+
+def _write_fixture_generator(work_root):
+    script = pathlib.Path(work_root) / "fixture_generator.py"
+    script.write_text(
+        "import argparse\n"
+        "import json\n"
+        "import pathlib\n"
+        "import shutil\n"
+        "import xml.etree.ElementTree as ET\n"
+        "\n"
+        "def remove_one_node(src, dst):\n"
+        "    tree = ET.parse(str(src))\n"
+        "    root = tree.getroot()\n"
+        "    removed = False\n"
+        "    for parent in root.iter():\n"
+        "        for child in list(parent):\n"
+        "            classes = (child.get('class') or '').split()\n"
+        "            if 'node' in classes:\n"
+        "                parent.remove(child)\n"
+        "                removed = True\n"
+        "                break\n"
+        "        if removed:\n"
+        "            break\n"
+        "    tree.write(str(dst), encoding='utf-8', xml_declaration=True)\n"
+        "\n"
+        "def main():\n"
+        "    parser = argparse.ArgumentParser()\n"
+        "    parser.add_argument('mode')\n"
+        "    parser.add_argument('expected_dir')\n"
+        "    parser.add_argument('state_path')\n"
+        "    parser.add_argument('bad_fid')\n"
+        "    parser.add_argument('--prompt-file', default=None)\n"
+        "    parser.add_argument('--out', required=True)\n"
+        "    args = parser.parse_args()\n"
+        "    out = pathlib.Path(args.out)\n"
+        "    expected_dir = pathlib.Path(args.expected_dir)\n"
+        "    state_path = pathlib.Path(args.state_path)\n"
+        "    state = json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}\n"
+        "    fid = out.stem\n"
+        "    count = int(state.get(fid, 0)) + 1\n"
+        "    state[fid] = count\n"
+        "    state_path.write_text(json.dumps(state), encoding='utf-8')\n"
+        "    expected_svg = expected_dir / (fid + '.svg')\n"
+        "    expected_png = expected_dir / (fid + '.png')\n"
+        "    bad = (args.mode == 'always_bad' and fid == args.bad_fid) or (\n"
+        "        args.mode == 'retry_good' and fid == args.bad_fid and count == 1\n"
+        "    )\n"
+        "    out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    if bad:\n"
+        "        remove_one_node(expected_svg, out)\n"
+        "    else:\n"
+        "        shutil.copyfile(expected_svg, out)\n"
+        "    if expected_png.exists():\n"
+        "        shutil.copyfile(expected_png, out.with_suffix('.png'))\n"
+        "\n"
+        "if __name__ == '__main__':\n"
+        "    main()\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+def _posix_path(path):
+    return str(path).replace("\\", "/")
+
+
+def run_model_retry_probe(work_root):
+    root = pathlib.Path(work_root) / "model_retry"
+    root.mkdir(parents=True, exist_ok=True)
+    base_case = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    expected_root = root / "expected"
+    render_series.render(str(base_case), str(expected_root), mode="vector")
+    expected_dir = expected_root / "figures"
+    case = json.loads(base_case.read_text(encoding="utf-8"))
+    bad_fid = case["figures"][0]["figure_id"]
+    script = _write_fixture_generator(root)
+    resources = root / "resources.yaml"
+    resources.write_text("image_generator: python\n", encoding="utf-8")
+
+    def run_mode(tag, mode):
+        out_dir = root / ("%s_out" % tag)
+        state = root / ("%s_state.json" % tag)
+        generator = "python %s %s %s %s %s" % (
+            _posix_path(script),
+            mode,
+            _posix_path(expected_dir),
+            _posix_path(state),
+            bad_fid,
+        )
+        payload = run_case.run(
+            str(base_case),
+            out_dir,
+            mode="model",
+            resources=str(resources),
+            generator=generator,
+        )
+        return {
+            "out_dir": out_dir,
+            "payload": payload,
+            "generator": generator,
+            "result": payload["result"],
+        }
+
+    retry_good = run_mode("retry_good", "retry_good")
+    always_bad = run_mode("always_bad", "always_bad")
+    good_result = retry_good["result"]
+    bad_result = always_bad["result"]
+    good_files = _required_output_check(retry_good["out_dir"])
+    bad_files = _required_output_check(always_bad["out_dir"])
+    good_calls = good_result.get("model_calls") or []
+    bad_calls = bad_result.get("model_calls") or []
+    bad_svg_ok = all(
+        (retry_good["out_dir"] / "figures" / ("%s.svg" % entry["figure_id"])).stat().st_size > 200
+        for entry in good_result.get("figures") or []
+    )
+    good_ok = (
+        good_result.get("status") == "ok"
+        and (good_result.get("contract") or {}).get("status") == "pass"
+        and good_result.get("backend") == "model"
+        and (good_result.get("model_retry") or {}).get("status") == "passed_after_retry"
+        and len(good_calls) == 3
+        and [call.get("attempt") for call in good_calls] == [1, 1, 2]
+        and good_calls[-1].get("retry_for") == bad_fid
+        and good_files["all_present"]
+        and len(good_result.get("figures") or []) == 2
+        and bad_svg_ok
+    )
+    bad_prompt_locked = True
+    for out in (retry_good["out_dir"], always_bad["out_dir"]):
+        for prompt_file in sorted((out / "figures").glob("*.prompt.txt")):
+            text = prompt_file.read_text(encoding="utf-8")
+            if "schematic scientific illustration" not in text or "no photorealistic textures" not in text:
+                bad_prompt_locked = False
+    bad_ok = (
+        bad_result.get("status") == "ok"
+        and (bad_result.get("contract") or {}).get("status") == "pass"
+        and bad_result.get("backend") == "vector_fallback"
+        and "object_count_mismatch_after_retry" in str(bad_result.get("fallback_reason") or "")
+        and "object_count_mismatch_after_retry" in (bad_result.get("limits") or [])
+        and (bad_result.get("model_retry") or {}).get("status") == "failed_after_retry"
+        and len(bad_calls) == 3
+        and [call.get("attempt") for call in bad_calls] == [1, 1, 2]
+        and bad_files["all_present"]
+        and len(bad_result.get("figures") or []) == 2
+        and all(entry.get("layout_signature") for entry in bad_result.get("figures") or [])
+        and bad_result.get("degradation_path") == "svg_text_layer_composition"
+    )
+    return {
+        "fixture_generator": _posix_path(script),
+        "retry_good": {
+            "generator": retry_good["generator"],
+            "status": good_result.get("status"),
+            "contract": (good_result.get("contract") or {}).get("status"),
+            "backend": good_result.get("backend"),
+            "fallback_reason": good_result.get("fallback_reason"),
+            "model_retry": good_result.get("model_retry"),
+            "model_calls": good_calls,
+            "files": good_files,
+            "pass": good_ok and bad_prompt_locked,
+        },
+        "always_bad": {
+            "generator": always_bad["generator"],
+            "status": bad_result.get("status"),
+            "contract": (bad_result.get("contract") or {}).get("status"),
+            "backend": bad_result.get("backend"),
+            "fallback_reason": bad_result.get("fallback_reason"),
+            "limits": bad_result.get("limits"),
+            "degradation_path": bad_result.get("degradation_path"),
+            "model_retry": bad_result.get("model_retry"),
+            "model_calls": bad_calls,
+            "files": bad_files,
+            "pass": bad_ok,
+        },
+        "status_result": "pass" if good_ok and bad_ok and bad_prompt_locked else "fail",
+    }
+
+
+def run_no_tool_probe(work_root):
+    root = pathlib.Path(work_root) / "no_tool"
+    root.mkdir(parents=True, exist_ok=True)
+    resources = root / "resources.yaml"
+    resources.write_text("image_generator: definitely_missing_image_tool_xyz\n", encoding="utf-8")
+    case_path = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    out_dir = root / "out"
+    record = _run_cli_case(
+        case_path,
+        out_dir,
+        ["--mode", "model", "--resources", str(resources)],
+    )
+    result = record["result"]
+    files = _required_output_check(out_dir)
+    svg_count = len(list((out_dir / "figures").glob("*.svg")))
+    png_count = len(list((out_dir / "figures").glob("*.png")))
+    ok = (
+        record["exit_code"] == 0
+        and result.get("status") == "ok"
+        and (result.get("contract") or {}).get("status") == "pass"
+        and result.get("backend") == "vector_fallback"
+        and "no_image_tool" in str(result.get("fallback_reason") or "")
+        and any(str(item).startswith("model_backend_unavailable") for item in (result.get("limits") or []))
+        and result.get("degradation_path") == "svg_text_layer_composition"
+        and files["all_present"]
+        and svg_count == 2
+        and png_count == 2
+        and len(result.get("figures") or []) == 2
+    )
+    return {
+        "command": record["command"],
+        "exit_code": record["exit_code"],
+        "status": result.get("status"),
+        "contract": (result.get("contract") or {}).get("status"),
+        "backend": result.get("backend"),
+        "fallback_reason": result.get("fallback_reason"),
+        "degradation_path": result.get("degradation_path"),
+        "limits": result.get("limits"),
+        "svg_count": svg_count,
+        "png_count": png_count,
+        "files": files,
+        "status_result": "pass" if ok else "fail",
+    }
+
+
+def run_hidden_risk_probes(work_root):
+    series_reuse = run_series_reuse_probe(work_root)
+    figure_count = run_figure_count_probe(work_root)
+    dynamic_ids = run_dynamic_id_probe(work_root)
+    style_provenance = run_style_provenance_probe(work_root)
+    font_fallback = run_font_fallback_probe(work_root)
+    model_retry = run_model_retry_probe(work_root)
+    no_tool = run_no_tool_probe(work_root)
+    probes = {
+        "series_reuse": series_reuse,
+        "figure_count_5": figure_count,
+        "dynamic_ids": dynamic_ids,
+        "style_default_provenance": style_provenance,
+        "font_fallback_chain": font_fallback,
+        "model_object_count_retry": model_retry,
+        "no_image_tool_fallback": no_tool,
+    }
+    statuses = [
+        series_reuse["status"],
+        figure_count["status_result"],
+        dynamic_ids["status_result"],
+        style_provenance["status_result"],
+        font_fallback["status_result"],
+        model_retry["status_result"],
+        no_tool["status_result"],
+    ]
+    return {
+        "probes": probes,
+        "summary": {
+            "probes": len(probes),
+            "passed": sum(1 for status in statuses if status == "pass"),
+            "status": "pass" if all(status == "pass" for status in statuses) else "fail",
+        },
     }
 
 
@@ -440,6 +1240,7 @@ def main(argv=None):
         failure_cases = run_failure_cases(work_root)
         asset_variation = run_asset_variation_probe(work_root)
         example_suite = run_example_suite(work_root)
+        hidden_risk_probes = run_hidden_risk_probes(work_root)
     finally:
         shutil.rmtree(work_root, ignore_errors=True)
 
@@ -450,6 +1251,7 @@ def main(argv=None):
         or any(entry["status"] == "fail" for entry in failure_cases)
         or asset_variation["status"] == "fail"
         or example_suite["status"] == "fail"
+        or hidden_risk_probes["summary"]["status"] == "fail"
     ):
         status = "fail"
 
@@ -461,6 +1263,7 @@ def main(argv=None):
         "failure_cases": failure_cases,
         "asset_variation": asset_variation,
         "example_suite": example_suite,
+        "hidden_risk_probes": hidden_risk_probes,
         "summary": {
             "cases": len(positive),
             "runs": len(positive) * args.runs,
@@ -470,6 +1273,8 @@ def main(argv=None):
             "asset_variation": asset_variation["status"],
             "examples": len(example_suite["cases"]),
             "examples_passed": sum(1 for entry in example_suite["cases"] if entry["status"] == "pass"),
+            "hidden_risk_probes": hidden_risk_probes["summary"]["probes"],
+            "hidden_risk_probes_passed": hidden_risk_probes["summary"]["passed"],
             "status": status,
         },
     }
@@ -491,6 +1296,16 @@ def main(argv=None):
                 "failure_cases": [{"case": entry["case"], "status": entry["status"]} for entry in failure_cases],
                 "asset_variation": asset_variation,
                 "example_suite": [{"case_id": entry["case_id"], "figures": entry["figures"], "status": entry["status"]} for entry in example_suite["cases"]],
+                "hidden_risk_probes": {
+                    "summary": hidden_risk_probes["summary"],
+                    "series_reuse": hidden_risk_probes["probes"]["series_reuse"]["status"],
+                    "figure_count_5": hidden_risk_probes["probes"]["figure_count_5"]["status_result"],
+                    "dynamic_ids": hidden_risk_probes["probes"]["dynamic_ids"]["status_result"],
+                    "style_default_provenance": hidden_risk_probes["probes"]["style_default_provenance"]["status_result"],
+                    "font_fallback_chain": hidden_risk_probes["probes"]["font_fallback_chain"]["status_result"],
+                    "model_object_count_retry": hidden_risk_probes["probes"]["model_object_count_retry"]["status_result"],
+                    "no_image_tool_fallback": hidden_risk_probes["probes"]["no_image_tool_fallback"]["status_result"],
+                },
                 "reconciliation": report["reconciliation"],
                 "report": args.report,
             },

@@ -1,6 +1,6 @@
 # USAGE
 
-所有运行脚本只依赖 Python 3.9+ 标准库；`png_writer.py` 的预览由包内纯 Python 编码器写出，不依赖 Pillow、Edge 或本机字体。`png_audit.py` 是离线审计工具，用 Pillow 独立打开 PNG，不参与提交流水线。
+所有运行脚本只依赖 Python 3.9+ 标准库；`png_writer.py` 的预览由包内纯 Python 编码器写出，不依赖 Pillow、Edge 或本机字体。manifest 兜底模式在 cairosvg/resvg/rsvg-convert 都不可用时，如环境装有 Pillow 则用基础形状兜底预览并记 `render_backend=pillow_fallback`。`png_audit.py` 是离线审计工具，用 Pillow 独立打开 PNG，不参与提交流水线。
 
 ## render_series.py
 
@@ -12,12 +12,33 @@ python render_series.py --case CASE --out OUT [--mode auto|vector|model]
 | 参数 | 说明 |
 | --- | --- |
 | `--case` | case.json 路径；`render_series.py` 严格校验，结构不合法时退出码 2；`run_case.py` 宽松读，缺核心键时写 `status=fail` result 并退出 0 |
-| `--out` | 产物目录，写 `invariants.json`、`asset_map.json`、`style.json`、`manifest.json`、`figures/` |
-| `--mode` | `vector`（默认路径）、`model`（探测不到工具时降级为 `vector_fallback` 并写 limits）、`auto` |
+| `--out` | 产物目录，写 `invariants.json`、`invariant.json`、`asset_map.json`、`style.json`、`manifest.json`、`figures/` |
+| `--mode` | `vector`（默认路径）、`model`（探测不到工具时降级 `vector_fallback` / `svg_text_layer_composition` 并写 limits）、`auto` |
 | `--palette-variant` | 覆盖 case 里的着色方案，三套都随包交付 |
 | `--seed` | 记录进 manifest；矢量路径本身不吃随机数，写种子仅用于模型路径的提示词复现 |
 
-每张图都会写同名 `.svg` 与 `.png`；PNG 是必备交付，没有关闭开关。
+每张图都会写同名 `.svg` 与 `.png`；PNG 是必备交付，没有关闭开关。`manifest.json` 记录
+`defaulted_style_entries`、`font_resolution`、`model_retry`、`frozen_layout_checks`、
+`degradation_path`；每图记录 `layout_signature`（canvas、面板框、节点槽位、箭头拓扑的结构摘要）、
+`object_binding_signature`（槽位→对象绑定）与 `text_metrics_signature`（节点框/字号/折行数，仅信息字段）。
+
+### 模型重试与无工具降级
+
+`--mode model` 时先探测 `resources.yaml` 生图工具：无工具直接写 `backend=vector_fallback`、
+`fallback_reason=no_image_tool:...`、`limits` 含 `model_backend_unavailable:*` 与
+`degradation_path=svg_text_layer_composition`，仍输出全部 SVG 与 PNG。模型调用后以 SVG probe
+核对对象数量/节点/箭头/面板顺序；不符仅对不符图重生成一次（`model_calls.attempt=2`、
+`model_retry.status` 记 passed_after_retry 或 failed_after_retry）；重试仍不符回退矢量并写
+`object_count_mismatch_after_retry`。真实调用提示词含 `[STYLE LOCK]`：schematic、flat solid fills、
+no photorealistic textures/gradients/shadows/3D。
+
+### 样式默认值与字体回退
+
+`style_ref` 缺项时按 `configs/style_default.json` 补齐；`style.json.defaulted_keys` 保留原列表，
+`defaulted_entries` 逐项写 `key/value/source/basis`。`font_resolution` 写
+`requested_stack/resolved_family/resolved_path/fallback_level/backend/tried/basis`；
+`package_fallback` 把实际命中的回退字体追加进 SVG CSS 字体栈，全部字体文件缺失时回退
+`table:builtin`，不中断渲染。`style_digest` 排除来源元数据与字体绝对路径，保证跨平台稳定。
 
 返回：`{status, case_id, backend, figures[], limits[]}`。
 
@@ -38,7 +59,10 @@ python run_case.py --case CASE --out OUT [--mode ...]
 让评审能核验“skill 确实读了输入”。
 
 顶层 `status` 只写 `ok` / `partial` / `fail` 三值；内部状态机写 `status_detail`（人话）。
-正常四维全过为 `ok`，manifest 缺结构化 case 为 `partial`，输入不可解析或维度失败为 `fail`。
+结构化案例四维全过为 `ok`；manifest 在可用图与 PNG 已写出时也为 `ok`；维度部分通过或未执行为 `partial`；
+输入不可解析或维度失败为 `fail`。
+数据异常不抛 `SpecError`：写入 `result.json.anomalies` 与 `data_mapping.json.anomalies`，
+不改变顶层 `status` 判定（可交付批次维持 `ok`），其余正常图继续渲染和校验。
 
 PNG 的 alpha 不靠 case 推断：解析每张输出 SVG 的根节点，若存在覆盖全画布且 `fill` 非
 `none`/`transparent` 的背景 `<rect>`，PNG 转 RGB；否则转 RGBA 保留源透明度。`result.json`
@@ -46,14 +70,28 @@ PNG 的 alpha 不靠 case 推断：解析每张输出 SVG 的根节点，若存�
 
 `output_contract` 也回显：case 声明了就逐键照抄键名，一个不多，路径描述符的 `value` 换成实际写出的相对路径；没有声明就写空对象，包内自述放独立的 `output_contract_self`。这样评审能对照 case 的键名，而不是看包自己编的字段。
 
+## 增量/替换与冻结复用
+
+```
+python run_case.py --case base.json --out OUT_BASE --freeze SNAP
+python run_case.py --case add_or_replace.json --out OUT_NEW --frozen SNAP
+```
+
+冻结/替换均复用 `SNAP/style.json` 与 `SNAP/asset_map.json`；旧图 SVG 字节不变，新增对象
+`origin=new`，旧对象 `origin=frozen` 且 `asset_id/symbol/scientific_role` 原样复用。两份输出均含
+`asset_map.json`、`style.json`、`invariant.json`、`invariants.json`、`diff_report.json`、
+`result.json` 与 `figures/*.svg/.png`；`frozen_layout_checks` 逐图核对布局签名，节点数/箭头/
+面板顺序不变。`style_check.py --frozen <dir>` 也从冻结 `style.json` 解析预期值，避免自定义调色板误报。
+
 ## style_check.py
 
 ```
-python style_check.py --case CASE --out OUT [--report PATH]
+python style_check.py --case CASE --out OUT [--report PATH] [--frozen FROZEN_DIR]
 ```
 
 从 `OUT/figures/*.svg` 读回事实，与 `OUT/invariants.json`、`style.json`、`asset_map.json` 比对。
-`OUT/manifest.json` 不存在时退出码 2（说明还没渲染）。返回 `{status, summary, report}`。
+`OUT/manifest.json` 不存在时退出码 2（说明还没渲染）。传入 `--frozen` 时以冻结 `style.json`
+解析预期样式。返回 `{status, summary, report}`。
 
 ## contract_guard.py
 
@@ -77,11 +115,13 @@ python compliance_check.py --package . [--report reports/compliance_report.json]
 ## baseline_compare.py
 
 ```
-python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--report PATH]
+python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--report PATH] [--frozen SNAP]
 ```
 
-两臂都用同一个渲染器与同一个探针，区别只在输入：naive 臂按"整图重画"的输入构造（样式按图轮换、
-箭头退化为顺序链、长标签截断到 12 字符 + 省略号）。输出三项指标的每案例值与聚合值。
+两臂都用同一个渲染器与同一个探针，区别只在输入：Skill 臂按声明顺序与长标签保留完整规则，可加
+`--frozen` 复用冻结样式/素材映射；naive 臂按"整图重画"构造（样式按图轮换调色板/字体/线宽、箭头
+退化为顺序链、长标签截断到 12 字符 + 省略号）。输出结构保真度、文字准确率、样式一致性三项指标的
+每案例值与聚合值，报告保留两组真实产物目录（`skill/` 与 `naive/`）。
 
 ## 示例案例（examples/）
 
@@ -101,8 +141,9 @@ python selftest/run_selftest.py [--runs 3] [--report <包外路径>]
 
 每个案例跑 `--runs` 次，记录 `svg_hashes` 判等与四维状态；临时目录与报告都写在包外，默认报告路径是
 系统临时目录下的 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径。
-失败用例（缺图、数据列不一致、单位不一致）必须按预期报错；`asset_variation` 探针要求多余未使用素材
-保持 `status=ok`，被绘制但未声明的 `device` 报 `object 'device' is drawn but not declared in assets`。
+失败用例（缺图、数据列不一致、单位不一致）必须记录对应 anomaly、顶层 `status=ok`、退出码 0，
+且可用图数量与输出文件不减少；`asset_variation` 探针要求多余未使用素材保持 `status=ok`，被绘制但未声明的
+`device` 报 `object 'device' is drawn but not declared in assets`。
 
 
 ## 新增用法（v1.2）

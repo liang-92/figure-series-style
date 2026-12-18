@@ -158,7 +158,11 @@ def palette_contrast(palette):
 
 def check(case_path, out_dir, report_path=None, frozen_dir=None):
     case = spec.load_case(case_path)
-    style = spec.resolve_style(case)
+    frozen_style_path = (pathlib.Path(frozen_dir) / "style.json") if frozen_dir else None
+    if frozen_style_path is not None and frozen_style_path.exists():
+        style = spec.resolve_style(case, frozen=json.loads(frozen_style_path.read_text(encoding="utf-8")))
+    else:
+        style = spec.resolve_style(case)
     out_dir = pathlib.Path(out_dir)
     manifest_path = out_dir / "manifest.json"
     if not manifest_path.exists():
@@ -330,7 +334,12 @@ def check(case_path, out_dir, report_path=None, frozen_dir=None):
         )
 
     checks.extend(series.cross_figure_checks(probe_by_figure, has_reference=bool(frozen_dir)))
-    checks.extend(series.global_style_checks(probe_by_figure))
+    checks.extend(
+        series.global_style_checks(
+            probe_by_figure,
+            node_floor=(style.get("node_min_width_px"), style.get("node_min_height_px")),
+        )
+    )
     checks.extend(series.alignment_checks(case, asset_map, probe_by_figure))
 
     contrast = palette_contrast(palette)

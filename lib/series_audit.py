@@ -52,61 +52,146 @@ def _global_check(checks, name):
 
 def _table(style, case=None):
     active = style.get("active") or {}
-    declared_palette = ((case or {}).get("style_ref") or {}).get("palette") or {}
+    case_style = (case or {}).get("style_ref") or {}
+    declared_palette = case_style.get("palette") or {}
+    if not isinstance(declared_palette, dict):
+        declared_palette = {}
+    declared_font = case_style.get("font_scale_pt") or {}
+    declared_stroke = case_style.get("stroke_width_px") or {}
+    defaulted = {entry.get("key"): entry for entry in (style.get("defaulted_entries") or [])}
+    variant = style.get("palette_variant", "color")
+
+    def meta(key, declared, source):
+        if declared:
+            return {
+                "source": source,
+                "defaulted": False,
+                "default_value": None,
+                "basis": "explicit in case.style_ref",
+            }
+        entry = defaulted.get(key)
+        value = entry.get("value") if entry else None
+        basis = (
+            entry.get("basis")
+            if entry
+            else "style_ref 缺键 %s；采用 configs/style_default.json 默认值" % key
+        )
+        return {
+            "source": "package_default",
+            "defaulted": True,
+            "default_value": value,
+            "basis": basis,
+        }
+
     rows = []
     for key in ("primary", "secondary", "accent", "ink", "muted", "node_fill", "panel_fill", "panel_stroke", "background"):
+        declared = key in declared_palette
+        info = meta(
+            "palette.%s" % key,
+            declared,
+            "style_ref.palette" if declared else "package_default",
+        )
+        if not declared:
+            info["basis"] = (
+                "style_ref.palette 缺色键 %s；采用 configs/style_default.json 的 %s 变体默认值 %s"
+                % (key, variant, active.get(key))
+            )
         rows.append(
             {
                 "parameter": "palette.%s" % key,
                 "value": active.get(key),
                 "unit": "hex",
-                "source": "style_ref.palette" if key in declared_palette else "package_default",
+                **info,
             }
         )
     for role, pt in sorted((style.get("font_scale_pt") or {}).items()):
+        declared = role in declared_font
+        info = meta(
+            "font_scale_pt.%s" % role,
+            declared,
+            "style_ref.font_scale_pt" if declared else "package_default",
+        )
+        if not declared:
+            info["basis"] = (
+                "style_ref.font_scale_pt 缺键 %s；采用 configs/style_default.json 默认字号 %s pt"
+                % (role, pt)
+            )
         rows.append(
             {
                 "parameter": "typography.%s" % role,
                 "value": spec.pt_to_px(float(pt), float(style["dpi"])),
                 "unit": "px",
-                "source": "style_ref.font_scale_pt" if role in (style.get("case_style_keys") or []) else "package_default",
                 "value_pt": pt,
+                **info,
             }
         )
     for role, width in sorted((style.get("stroke_width_px") or {}).items()):
+        declared = role in declared_stroke
+        info = meta(
+            "stroke_width_px.%s" % role,
+            declared,
+            "style_ref.stroke_width_px" if declared else "package_default",
+        )
+        if not declared:
+            info["basis"] = (
+                "style_ref.stroke_width_px 缺键 %s；采用 configs/style_default.json 默认线宽 %s px"
+                % (role, width)
+            )
         rows.append(
             {
                 "parameter": "stroke.%s" % role,
                 "value": width,
                 "unit": "px",
-                "source": "style_ref.stroke_width_px" if role in (style.get("case_style_keys") or []) else "package_default",
+                **info,
             }
         )
+    legend_declared = "legend_position" in case_style
+    axis_declared = "axis_tick_strategy" in case_style
+    arrow_declared = "arrow_head_px" in case_style
     rows.extend(
         [
             {
                 "parameter": "legend.position",
                 "value": style.get("legend_position", "top-right"),
                 "unit": "token",
-                "source": "style_ref.legend_position" if style.get("legend_position") else "default",
+                **meta(
+                    "legend_position",
+                    legend_declared,
+                    "style_ref.legend_position" if legend_declared else "package_default",
+                ),
             },
             {
                 "parameter": "axis.tick_strategy",
                 "value": style.get("axis_tick_strategy", "auto"),
                 "unit": "token",
-                "source": "style_ref.axis_tick_strategy" if style.get("axis_tick_strategy") else "default",
+                **meta(
+                    "axis_tick_strategy",
+                    axis_declared,
+                    "style_ref.axis_tick_strategy" if axis_declared else "package_default",
+                ),
             },
             {
                 "parameter": "arrow.head_px",
                 "value": style.get("arrow_head_px"),
                 "unit": "px",
-                "source": "style_ref.arrow_head_px" if style.get("arrow_head_px") is not None else "package_default",
+                **meta(
+                    "arrow_head_px",
+                    arrow_declared,
+                    "style_ref.arrow_head_px" if arrow_declared else "package_default",
+                ),
             },
             {
                 "parameter": "node.min_size",
                 "value": [style.get("node_min_width_px"), style.get("node_min_height_px")],
                 "unit": "px",
                 "source": "package_default",
+                "defaulted": True,
+                "default_value": [style.get("node_min_width_px"), style.get("node_min_height_px")],
+                "basis": (
+                    "style_ref 未声明 node_min_width_px/node_min_height_px；"
+                    "采用 configs/style_default.json 默认最小节点尺寸 %s x %s px"
+                    % (style.get("node_min_width_px"), style.get("node_min_height_px"))
+                ),
             },
         ]
     )
@@ -114,12 +199,23 @@ def _table(style, case=None):
 
 
 def build_style_params(case, style, manifest):
+    rows = _table(style, case)
+    source_counts = {}
+    for row in rows:
+        key = str(row.get("source"))
+        source_counts[key] = source_counts.get(key, 0) + 1
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": utc_now(),
         "case_id": case.get("case_id"),
         "style_digest": manifest.get("style_digest"),
         "palette_variant": manifest.get("palette_variant"),
+        "figures": [entry.get("figure_id") for entry in manifest.get("figures") or []],
+        "parameter_count": len(rows),
+        "source_counts": source_counts,
+        "defaulted_style_keys": style.get("defaulted_keys") or [],
+        "defaulted_entries": style.get("defaulted_entries") or [],
+        "font_resolution": style.get("font_resolution") or {},
         "parameters": {
             "palette": style.get("active"),
             "font_family": spec.normalize_font_family(style.get("font_family")),
@@ -134,8 +230,10 @@ def build_style_params(case, style, manifest):
             "arrow_head_px": style.get("arrow_head_px"),
             "node_min_size_px": [style.get("node_min_width_px"), style.get("node_min_height_px")],
             "panel_gap_ratio": style.get("panel_gap_ratio"),
+            "font_resolution": style.get("font_resolution") or {},
+            "defaulted_entries": style.get("defaulted_entries") or [],
         },
-        "table": _table(style, case),
+        "table": rows,
     }
 
 
@@ -251,10 +349,38 @@ def build_consistency_report(case, style, manifest, report):
             )
         )
 
+        node_check = _global_check(checks, "node_size_floor")
         node_actual = _global_actual(checks, "node_size_floor", figure_id)
         node_delta = 0.0
+        node_shortfall = 0.0
+        node_overshoot = 0.0
+        node_status = "not_applicable"
+        node_reason = "single_figure_no_cross_figure_floor_check" if node_check is None else "missing_node_geometry"
         if isinstance(node_actual, list) and len(node_actual) == 2:
-            node_delta = max(abs(float(node_actual[0]) - node_min[0]), abs(float(node_actual[1]) - node_min[1]))
+            # node_min_size_px is a lower bound: larger boxes are valid when a
+            # longer label needs room; only shrinking below the floor is drift.
+            node_shortfall = max(
+                0.0,
+                float(node_min[0]) - float(node_actual[0]),
+                float(node_min[1]) - float(node_actual[1]),
+            )
+            node_overshoot = max(
+                0.0,
+                float(node_actual[0]) - float(node_min[0]),
+                float(node_actual[1]) - float(node_min[1]),
+            )
+            node_delta = node_shortfall
+            node_status = "pass" if node_delta <= 0.5 else "fail"
+            node_reason = None
+        elif node_check is not None:
+            node_status = "fail"
+        node_detail = {
+            "semantics": "floor_inequality_not_equality",
+            "shortfall_px": round(node_shortfall, 3),
+            "overshoot_px": round(node_overshoot, 3),
+        }
+        if node_reason:
+            node_detail["reason"] = node_reason
         rows.append(
             _deviation(
                 figure_id,
@@ -262,7 +388,8 @@ def build_consistency_report(case, style, manifest, report):
                 node_min,
                 node_actual,
                 round(node_delta, 3),
-                "pass" if node_delta <= 0.5 else "fail",
+                node_status,
+                detail=node_detail,
             )
         )
 
@@ -325,6 +452,16 @@ def build_consistency_report(case, style, manifest, report):
                 "parameters_failed": len(failed),
                 "max_delta": figure_max,
                 "failed_parameters": [row["parameter"] for row in failed],
+                "layout_signature": (
+                    next(
+                        (
+                            entry.get("layout_signature")
+                            for entry in manifest.get("figures") or []
+                            if entry.get("figure_id") == figure_id
+                        ),
+                        None,
+                    )
+                ),
                 "deviations": rows,
             }
         )
@@ -339,10 +476,17 @@ def build_consistency_report(case, style, manifest, report):
         "tolerance": {"color_delta_e_2000": 0.0, "font_size_px": 0.05, "stroke_width_px": 0.05, "node_size_px": 0.5, "arrow_head_px": 0.75},
         "summary": {
             "figures": len(figure_rows),
+            "figures_checked": len(figure_rows),
+            "parameters_checked": len(sorted({row["parameter"] for row in all_deviations})),
             "figures_failed": [row["figure_id"] for row in failed_figures],
             "worst_figure": worst["figure_id"] if worst else None,
             "worst_max_delta": worst["max_delta"] if worst else None,
             "not_applicable": sum(1 for row in all_deviations if row["status"] == "not_applicable"),
+            "layout_signatures": {
+                row["figure_id"]: row.get("layout_signature")
+                for row in figure_rows
+                if row.get("layout_signature")
+            },
         },
         "figures": figure_rows,
         "deviations": all_deviations,
@@ -356,7 +500,8 @@ def _bindings(node):
     return [raw] if isinstance(raw, dict) else raw
 
 
-def build_data_mapping(case):
+def build_data_mapping(case, anomalies=None):
+    anomalies = list(anomalies or [])
     figures = []
     any_declared = False
     for figure in case.get("figures") or []:
@@ -376,16 +521,37 @@ def build_data_mapping(case):
             )
             continue
         any_declared = True
-        units = {str(key): str(value) for key, value in (source.get("units") or {}).items()}
-        columns = [str(item) for item in source.get("columns") or []]
-        rows = []
         issues = []
+        if not isinstance(source, dict):
+            issues.append({"problem": "data_source_invalid", "detail": "data_source must be an object"})
+            source = {}
+        raw_units = source.get("units") or {}
+        if not isinstance(raw_units, dict):
+            issues.append({"problem": "units_invalid", "detail": "data_source.units must be an object"})
+            raw_units = {}
+        units = {str(key): str(value) for key, value in raw_units.items()}
+        raw_columns = source.get("columns") or []
+        if not isinstance(raw_columns, list):
+            issues.append({"problem": "data_source_invalid", "detail": "data_source.columns must be a list"})
+            raw_columns = []
+        columns = [str(item) for item in raw_columns]
+        sample_size = source.get("sample_size")
+        rows = []
         for panel in figure.get("panels") or []:
             for node in panel.get("nodes") or []:
                 for binding in _bindings(node):
+                    if not isinstance(binding, dict) or not binding.get("column"):
+                        issues.append(
+                            {
+                                "node_id": node.get("node_id"),
+                                "problem": "data_binding_invalid",
+                                "detail": "binding needs a column",
+                            }
+                        )
+                        continue
                     column = str(binding.get("column"))
                     unit = binding.get("unit", units.get(column))
-                    sample = binding.get("n", source.get("sample_size"))
+                    sample = binding.get("n", sample_size)
                     sample_source = "node.data.n" if "n" in binding else "figure.data_source.sample_size"
                     row = {
                         "node_id": node.get("node_id"),
@@ -401,7 +567,7 @@ def build_data_mapping(case):
                         "mapping": "%s -> %s" % (column, binding.get("channel", "label")),
                     }
                     rows.append(row)
-                    if column not in columns:
+                    if columns and column not in columns:
                         issues.append({"node_id": node.get("node_id"), "problem": "column_not_declared", "column": column})
         if not rows:
             issues.append({"problem": "no_node_binding", "detail": "data_source declared but no node.data mapping"})
@@ -414,33 +580,53 @@ def build_data_mapping(case):
                     "schema_id": source.get("schema_id"),
                     "columns": columns,
                     "units": units,
-                    "sample_size": source.get("sample_size"),
+                    "sample_size": sample_size,
                 },
-                "sample_size": source.get("sample_size"),
+                "sample_size": sample_size,
                 "sample_size_source": "figure.data_source.sample_size",
                 "columns": columns,
                 "nodes": rows,
                 "issues": issues,
             }
         )
+    if anomalies:
+        status = "partial"
+    elif not any_declared:
+        status = "not_declared"
+    elif all(item["status"] == "pass" for item in figures):
+        status = "pass"
+    else:
+        status = "partial"
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": utc_now(),
         "case_id": case.get("case_id"),
-        "status": "pass" if any_declared and all(item["status"] == "pass" for item in figures) else ("not_declared" if not any_declared else "partial"),
+        "status": status,
+        "anomalies": anomalies,
         "summary": {
             "figures": len(figures),
             "figures_with_data": sum(1 for item in figures if item["data_source"] is not None),
             "bound_nodes": sum(len(item["nodes"]) for item in figures),
             "issues": sum(len(item["issues"]) for item in figures),
+            "anomalies": len(anomalies),
+            "sample_size_by_figure": {
+                item["figure_id"]: item.get("sample_size") for item in figures if item["data_source"] is not None
+            },
+            "channels": sorted(
+                {
+                    str(node.get("visual_channel"))
+                    for item in figures
+                    for node in item.get("nodes") or []
+                }
+            ),
         },
         "figures": figures,
     }
 
 
-def build_audit(case, style, manifest, report):
+def build_audit(case, style, manifest, report, anomalies=None):
     return {
         "style_params": build_style_params(case, style, manifest),
         "consistency_report": build_consistency_report(case, style, manifest, report),
-        "data_mapping": build_data_mapping(case),
+        "data_mapping": build_data_mapping(case, anomalies=anomalies),
     }
