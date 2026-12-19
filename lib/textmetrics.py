@@ -238,6 +238,41 @@ def wrap_text(text: str, size_px: float, max_width: float, max_lines: int = 2, s
     return lines
 
 
+def wrap_text_hard(text: str, size_px: float, max_width: float, max_lines=None, safety: float = 1.0):
+    """Greedy wrap that may break inside a word when a token alone is too wide.
+
+    Used only after word-boundary wrapping failed: an over-long identifier such
+    as a gene name must still stay inside the node box instead of pushing the
+    box past its panel.  Returns None when the text cannot fit in `max_lines`
+    lines at this size (`None` means no line limit).
+    """
+    pieces = []
+    for token in _tokenize(text):
+        if text_width(token.strip(), size_px, safety) <= max_width:
+            pieces.append(token)
+        else:
+            pieces.extend(list(token))
+    lines = []
+    current = ""
+    for piece in pieces:
+        candidate = current + piece
+        if text_width(candidate.strip(), size_px, safety) <= max_width or not current:
+            current = candidate
+            continue
+        lines.append(current.strip())
+        if max_lines is not None and len(lines) >= max_lines:
+            return None
+        current = piece
+    if current.strip():
+        lines.append(current.strip())
+    if max_lines is not None and len(lines) > max_lines:
+        return None
+    for line in lines:
+        if text_width(line, size_px, safety) > max_width:
+            return None
+    return lines
+
+
 def _tokenize(text: str):
     """Split latin text on spaces/hyphens, CJK text on single characters.
 

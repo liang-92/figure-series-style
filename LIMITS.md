@@ -115,3 +115,20 @@ id→`panel_id`/`lane`/槽位中心、箭头 from/to/relation 与 stroke_width�
 - `object_binding` 跨冻结快照只记录变化、不判 fail；该取舍由 `c601_h2_add_6f3a` 触发（同一
   `figure_id` 的 n3/n4 由 data/process 改为 process/tissue），报告逐节点留证。
 - 负向 fixture 为包外工具，结果不计入平台分数；包内 `selftest` 同样不作为外部验收依据。
+
+## 16. v0.8.9 外部验收边界
+
+- 本环境没有真实图像模型或托管生图工具，也没有 `resources.yaml`；`--mode model` 只能靠受控
+  stub 生成器验证流程与门禁。真实模型的画质、几何还原度与提示词遵循度仍未验证；
+  `image_model_executed` 在 stub 与矢量路径上均为 `false`。无真实模型时保持
+  `style_validation_status=INCONCLUSIVE`，不得把 stub 输出写成模型质量已通过。
+- 模型路径的 `layout_signature` 由生成 SVG 的 `data-*`/几何回读而来；真实模型若做不到等价的
+  面板/槽位/箭头几何，冻结比对会判 fail（这是预期语义，未在真实模型上实测）。
+- `case_id` 对齐依赖编排器显式传入（`--case-id`、`case_id.txt` 或环境变量）。输入目录只有
+  `/input/case.json` 且其内嵌 id 与外部清单不同（如探针逐字节复用主案例输入）时，包内无法
+  推断外部 id，不会按目录名或内容猜测。
+- `wrap_text_hard` 依赖 `textmetrics` 的表内字宽（见 §11）；真实字体比表宽时的裕量由
+  `text_width_safety` 与 `label_fit` 检查兜底。
+- 预览配准容差为 max(8 px, 画布短边 1%)，只证明 PNG 与 SVG 同一画布且墨迹范围一致，不证明
+  逐像素一致；真实模型自带的 PNG 预览若与 SVG 几何差异过大，会在 `svg_png_content_registration`
+  判 fail。

@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## v0.8.9
+
+第三轮返修（在只读 v0.8.8 冻结包上复制升版）：
+
+- 布局签名统一由 SVG 探针回读（schema 3.0）：`layout_signature` 只含与文字无关的结构几何——
+  canvas、`panel_boxes`（位置/尺寸/顺序/面板字母）、节点槽位（渲染器写入 `data-cx`/`data-cy`，
+  缺省时取框中心）、箭头 from/to/relation/锚点/stroke_width/折点数；矢量路径与模型路径共用同一
+  探测函数。节点框尺寸、字号、折行与实际绘制折线只进 `text_metrics_signature`（信息字段）。
+- 模型路径（`_model_reports`）现在同样回读并写出 `layout_signature`、`object_binding`、
+  `object_binding_signature`、`text_metrics_signature`、`style_facts`（fill/stroke/线宽/字体/
+  字号/对象计数/关系集）与 `asset_alignment`；工具只写 SVG 时按同一画布栅格化 PNG 预览
+  （`png_source=rendered_from_svg`、`limits` 含 `png_preview_rendered_from_svg:<renderer>`）。
+- 新增结果字段 `image_model_executed`、`model_tool_invoked`、`image_model{tool, tool_version,
+  model, execution_kind, source, calls[output_sha256]}`；`image_model_executed` 仅在真实托管
+  生图工具执行时为 true，受控 stub 生成器与矢量回退均为 false，不冒充模型通过。
+- 模型输出畸形（非法 XML）不再抛异常：按不符项重试一次，仍失败写
+  `fallback_reason=model_output_malformed:*` 与 `limits` 含 `model_output_malformed` 后回退矢量；
+  模型超时（默认 150 s，可用 `FIGURE_MODEL_TIMEOUT_SEC` 覆盖）写
+  `fallback_reason=model_call_failed:tool_timeout:*` 与 `limits` 含 `model_call_timeout:*`。
+- 交付预览增加 `svg_png_same_canvas`（SVG/PNG/案例画布一致）与 `svg_png_content_registration`
+  （PNG 墨迹包围盒对齐 SVG 内容包围盒，容差 max(8px, 1%)），并把归一化后的 `png_sha256` 写回
+  `manifest.json`；`png_audit.py` 增加 `png_registration` 检查，像素篡改与尺寸篡改都被拒绝。
+- 长标签换行预算改为“槽位 62% − 符号 − 3×padding”（原先漏减符号与内边距，长标签会把节点框撑出
+  面板与画布）；单词边界用尽时 `textmetrics.wrap_text_hard` 词内硬断，最小字号 0.8 倍仍在字号
+  阶梯内。
+- `run_case.py` 增加 `--case-id` / 同目录 `case_id.txt` / `FIGURE_SERIES_CASE_ID|CASE_ID` 覆盖机制，
+  `result.case_id_provenance` 记录来源与原 `input_case_id`；`contract_guard.py` 同步接受
+  `--case-id`。输入文件原样挂载且内嵌 id 与外部清单不同时，由编排器传入显式 id 即可对齐。
+- `baseline_compare.py` 默认报告改为包外临时目录（原默认写包内 `reports/gain_report.json`，而包内
+  并无 `reports/` 目录，运行会往包里新增文件）；`--report` 仍可显式指定。
+- `SKILL.md` 压到 7495 字节（≤7500），失败与降级细则移到 `USAGE.md`；文件数保持 50。
+- 自测探针从 7 项增至 9 项：新增 `model_gate_failures`（畸形/超时/缺 PNG 栅格化/错画布 PNG/
+  运行后篡改 PNG）与 `long_label_stability`（96 字符标签换行且结构签名不变）。
+
 ## v0.8.8
 
 按第二轮本地严格复测（103 共享案例 × 3 次）残余两例返修：`c6011-p4-frozen-add`（主案例）与

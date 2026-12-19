@@ -1,6 +1,6 @@
 # SUBMISSION
 
-版本：v0.8.8（在只读 v0.8.7 冻结包上复制升版：`layout_signature` 拆成结构几何 `layout_signature`、对象绑定 `object_binding` 与只作信息字段的 `text_metrics_signature`；冻结结构检查通过与失败都留 evidence；`result.status` 与 `series_audit.overall_status` 同源。此前 v0.8.7 重做冻结版：已从只读 v0.8.6 重新复制复现，并补齐独立 3 次回归与 contract_guard 实跑证据。）（包内 `CHANGELOG.md` 同版本）。v0.8.7 在 v0.8.6 上按最终复核报告返修：审计 fail/`global/node_size_floor` 失败并入顶层状态聚合，缺素材输出结构化 `status=failed` 与 `MISSING_ASSET`，无真实模型时显式 `vector_fallback` + `style_validation_status=INCONCLUSIVE` + `local_strict_score=null`；主路径、五件套与正常批次 `status=ok` 不回退。此前 v0.8.6 的隐藏风险补强：图数/动态 id 不写死，样式缺项逐项默认值与依据，字体缺失回退链，模型对象数不符重生成一次后回退矢量并标 limits，提示词锁示意风格，无生图工具走 SVG 文本层合成降级，新增与替换图逐图输出五件套并保持布局与结构不变。数据契约异常仅写入 `anomalies` 并令 `data_mapping.status=partial`；但 `series_audit` 的 `consistency_report` 或 `data_mapping` 任一子审计为 `fail` 时必须合并进 `style_consistency=fail`，顶层 `status` 不得为 `ok`，`failures` 与 `status_detail` 同步反映同一失败源。
+版本：v0.8.9（在只读 v0.8.8 冻结包上复制升版：`layout_signature` 改为从 SVG 探针回读的结构几何（schema 3.0：canvas、panel_boxes、节点槽位、箭头几何），模型路径与矢量路径同一口径并新增 `style_facts`/`asset_alignment`；PNG 预览同画布与内容配准、篡改可拒；模型畸形/超时/缺 PNG 失败用例；长标签换行预算修复；外部 `case_id` 覆盖；`baseline_compare.py` 默认报告移出包；`SKILL.md` ≤7500 字节。此前 v0.8.8：`layout_signature` 拆成结构几何 `layout_signature`、对象绑定 `object_binding` 与只作信息字段的 `text_metrics_signature`；冻结结构检查通过与失败都留 evidence；`result.status` 与 `series_audit.overall_status` 同源。)
 
 ## 好任务
 
@@ -65,7 +65,7 @@
 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径），包内文件在运行时不被改写。
 `reconciliation` 段每次按包内实际全部文件重算文件数与字节数，不排除任何包内文件。
 
-对账口径（包内全部文件）：50 文件 / 507098 字节。
+对账口径（包内全部文件）：50 文件 / 562636 字节。
 
 运行数、案例数、确定性、文件数、字节任一项不一致，`match=false` 且自测退出码非 0；不再区分
 `package_match` 与 `match`。
@@ -95,8 +95,14 @@
 | 输出契约回显 | `runtime_out/g01_contract_echo2/result.json` | 声明的 `figure`/`preview` 键照抄，`value` 回填实际 `figures/fig_a.svg`、`figures/fig_a.png` |
 | 模型分支 | `run_case.py --mode model` | flat 产物被 19 项检查拦下并回落；echo 夹具 `backend=model` |
 | 契约校验 | `python contract_guard.py ...` | `pass (case_json)` |
-| 包合规 | `python compliance_check.py --package .` | 50 文件 / 507098 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
+| 包合规 | `python compliance_check.py --package .` | 50 文件 / 562636 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
 | v0.8.8 布局签名拆分回归 | 17 共享案例 × 3 次（包外 `regression_evidence_v0.8.8/g01`；含 strict、contract_guard、契约自检） | p4 与 h2 各 3/3：`status=ok`、`failures=[]`、`style_reused_from_frozen=true`、`structure_preserved=pass`，且 `frozen:<fig>/layout_signature` 以通过项在列；其余主案例 8/8、探针 5/5 全过；b1/b2/h1 按预期 `status=failed`，strict 与 guard 均过；负向 fixture（add_node、arrow_shift）各 3/3 报 `frozen:fig_1/layout_signature`、`status=fail` |
+| v0.8.9 第三轮返修自测 | `python selftest/run_selftest.py --runs 3 --report <包外>` | 全部用例 pass；隐藏风险探针 9/9（新增 `model_gate_failures`、`long_label_stability`）；确定性 true；对账 50 文件匹配 |
+| v0.8.9 模型门禁失败用例 | 同上 `model_gate_failures` | 畸形 XML：`status=ok`、`backend=vector_fallback`、`limits` 含 `model_output_malformed`、`model_retry` attempts 1,1,2,2；超时 1 s：`backend=vector_fallback`、`limits` 含 `model_call_timeout`；仅 SVG：`png_source=rendered_from_svg`、`layout_signature` 与同几何矢量相等、`png_audit` rc=0、`preview_binding` 全 match；错画布 PNG：fail 于 `png_preview`+`svg_png_same_canvas`；运行后改像素：`png_audit` rc=1 失败项 `result_png_sha256`+`png_registration` |
+| v0.8.9 长标签稳定性 | 同上 `long_label_stability` | 96 字符标签：`status=ok`、`label_fit` pass、`layout_signature` 与基线相等、`text_metrics_signature` 变化、长标签节点框不越槽位 |
+| v0.8.9 外部 case_id 覆盖 | `run_case.py --case-id <id>`；`validation_all.json` 复核 | `result.case_id` 取覆盖值、`case_id_provenance.source=cli`；3 个夹具在显式 `--case-id` 下 `strict_contract_v2` 0 issues；不传时警告仍在（外部清单与夹具内嵌 id 不一致） |
+| v0.8.9 baseline 默认路径 | `python baseline_compare.py --case ... --frozen ...`（不传 `--report`） | 报告写到 `/tmp/figure-series-style_gain_*/gain_report.json`，包内文件数不变 |
+| v0.8.9 包合规 | `python compliance_check.py --package .` | 50 文件 / `562636` 字节，八项全过；`SKILL.md` 7495 字节 |
 | v0.8.7 复核返修回归（历史） | 最终复核 c6011-p4-frozen-add / c6011-b1-missing-asset / 官方主案例 3 次 | 该轮 p4 为 `status=fail`，已由 v0.8.8 消除；b1：`result.json` 存在、`status=failed`、`MISSING_ASSET`、strict contract pass；主案例：`status=ok`、四维 pass、`backend=vector_fallback`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null` |
 | v0.8.6 隐藏风险探针 | `python selftest/run_selftest.py --runs 3 --report <包外>` | `hidden_risk_probes` 7/7 pass：新增 4 图与替换 3 图复用、5 图、动态 id、样式默认来源、字体回退链、模型对象数重试/回退、无生图工具降级 |
 | v0.8.6 新增/替换持久化 | `run_case.py --freeze` / `--frozen`（包外 evidence 目录） | 两组输出均含逐图 `asset_map.json`/`style.json`/`invariant.json`/`invariants.json`/`diff_report.json`/`result.json` 与 SVG/PNG；旧图 SVG 哈希不变，`frozen_layout_checks` 匹配 |

@@ -9,7 +9,11 @@ are rendered to real files and measured with the same probe, so the numbers in
 gain_report.json come from artefacts, not from opinion.
 
 Usage:
-    python baseline_compare.py --case case.json --workdir tmp/baseline [--report reports/gain_report.json]
+    python baseline_compare.py --case case.json --workdir tmp/baseline [--report /tmp/gain_report.json]
+
+Without --report the gain report goes to a fresh temporary directory outside the
+package (never into the package tree), so running the comparison cannot add a
+file to the submitted package.
 
 Exit codes:
     0  report written
@@ -19,6 +23,7 @@ Exit codes:
 import argparse
 import json
 import pathlib
+import tempfile
 import shutil
 import sys
 
@@ -168,6 +173,12 @@ def measure(case, invariants, style_paths, style):
     }
 
 
+def _default_report_path():
+    """Gain report path outside the package: the package ships no reports/ dir."""
+    temp_root = pathlib.Path(tempfile.mkdtemp(prefix="figure-series-style_gain_"))
+    return temp_root / "gain_report.json"
+
+
 def compare(case_paths, workdir, report_path=None, frozen=None):
     if isinstance(case_paths, (str, pathlib.Path)):
         case_paths = [case_paths]
@@ -200,7 +211,7 @@ def compare(case_paths, workdir, report_path=None, frozen=None):
         "per_case": per_case,
         "aggregate": aggregate,
     }
-    report_path = pathlib.Path(report_path) if report_path else PACKAGE_ROOT / "reports" / "gain_report.json"
+    report_path = pathlib.Path(report_path) if report_path else _default_report_path()
     spec.write_json(report_path, report)
     report["report_path"] = str(report_path)
     return report

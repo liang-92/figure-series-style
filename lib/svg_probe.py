@@ -120,6 +120,8 @@ def probe(path):
                 }
             )
         elif "node" in classes:
+            slot_cx = element.get("data-cx")
+            slot_cy = element.get("data-cy")
             result["nodes"].append(
                 {
                     "node_id": element.get("data-node-id"),
@@ -129,6 +131,11 @@ def probe(path):
                     "y": _number(element.get("y")),
                     "w": _number(element.get("width")),
                     "h": _number(element.get("height")),
+                    # Slot centre written by the renderer; text-independent by
+                    # construction.  None when a generator did not emit it and
+                    # the centre has to be derived from the drawn box.
+                    "slot_cx": _number(slot_cx, None) if slot_cx is not None else None,
+                    "slot_cy": _number(slot_cy, None) if slot_cy is not None else None,
                     "fill": fill,
                     "stroke": stroke,
                     "stroke_width": _number(element.get("stroke-width")),
@@ -143,12 +150,15 @@ def probe(path):
                 }
             )
         elif "arrow" in classes:
+            points_text = (element.get("points") or "").replace(",", " ").split()
             result["arrows"].append(
                 {
                     "from": element.get("data-from"),
                     "to": element.get("data-to"),
                     "relation": element.get("data-relation"),
                     "points": element.get("points"),
+                    "stroke_width": _number(element.get("stroke-width")),
+                    "vertices": len(points_text) // 2,
                 }
             )
 

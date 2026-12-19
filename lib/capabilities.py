@@ -91,10 +91,25 @@ def probe(explicit=None):
         "tool": tool,
         "key": key_used,
         "version": version,
+        "model": _model_name(entries),
         "source": str(resources),
         "reason": "ok",
         "checked_paths": checked,
+        "declared_keys": sorted(entries),
     }
+
+
+MODEL_NAME_KEYS = ("image_model", "image_model_name", "model", "model_name", "model_id")
+
+
+def _model_name(entries):
+    """Optional model identifier declared next to the tool in resources.yaml."""
+    lowered = {key.lower(): value for key, value in entries.items()}
+    for candidate in MODEL_NAME_KEYS:
+        value = lowered.get(candidate)
+        if value:
+            return value
+    return None
 
 
 def _version(tool):

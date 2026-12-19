@@ -29,74 +29,107 @@ def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-STRUCTURE_SIGNATURE_SCHEMA = "2.0"
+STRUCTURE_SIGNATURE_SCHEMA = "3.0"
 
 
-def _layout_signature(plan):
-    """Structural geometry digest: canvas, panels, node placement, arrow topology.
+def _norm_number(value):
+    """Integral floats become ints so signatures stay readable and stable."""
+    if isinstance(value, float) and value == int(value):
+        return int(value)
+    return value
 
-    Text-independent by construction.  A replaced label may re-wrap, so the node
-    box size, the resolved font size and the pixel polyline drawn between box
-    edges all move; none of that is a structural change.  This digest therefore
-    keeps only what the renderer may not change:
 
-    * canvas size and orientation;
-    * panel boxes (position, size, order, panel letter);
-    * node id -> panel_id / lane / slot centre;
-    * arrow from/to/relation, stroke width, anchored at the two slot centres.
+def _panel_label_map(probe):
+    """Panel letter written by the renderer (`<text class="panel-label">a)</text>`)."""
+    labels = {}
+    for item in probe.get("texts") or []:
+        if "panel-label" in (item.get("cls") or []) and item.get("panel_id"):
+            content = (item.get("content") or "").strip()
+            if content.endswith(")"):
+                content = content[:-1]
+            labels[item["panel_id"]] = content
+    return labels
 
-    What each node *represents* (object_id) is a separate binding digest, because
-    an added figure may reuse a figure id and re-bind its slots to other objects
-    (`c601_h2_add_6f3a`).  That binding is compared and reported next to this
-    digest, but it never decides pass/fail.
 
-    Text-dependent values are written to `_text_metrics_signature()` instead and
-    are informational only: they are never compared with the frozen snapshot.
+def _node_slot_center(node):
+    """Slot centre of a node box, read back from the written SVG.
+
+    The renderer writes `data-cx`/`data-cy` on the node rect; they are the
+    text-independent slot coordinates.  A generator that does not emit them is
+    measured from the drawn box instead (the centre of a box moves only when the
+    box is re-placed, not when its label re-wraps).
     """
-    return _signature_of(_structure_geometry(plan))
+    if node.get("slot_cx") is not None and node.get("slot_cy") is not None:
+        return [_norm_number(round(float(node["slot_cx"]), 2)), _norm_number(round(float(node["slot_cy"]), 2))]
+    cx = round(float(node.get("x") or 0.0) + float(node.get("w") or 0.0) / 2.0, 2)
+    cy = round(float(node.get("y") or 0.0) + float(node.get("h") or 0.0) / 2.0, 2)
+    return [_norm_number(cx), _norm_number(cy)]
 
 
-def _structure_geometry(plan):
-    """The structural geometry dict that `_layout_signature()` hashes.
+def _structure_geometry_from_probe(probe, orientation_hint=None):
+    """Structural geometry that `_layout_signature()` hashes (schema 3.0).
 
-    Kept public so an external fixture can mutate one field, re-hash it and prove
-    the frozen comparison still fails on a real structural change.
+    Read back from the written SVG so the vector path and the model path are
+    measured by the same probe.  Text-independent by construction:
+
+    * canvas: width, height, orientation;
+    * panels: ordered panel boxes (position, size, order, panel letter);
+    * nodes: node id -> panel id + slot centre (never the box size, which
+      follows the wrapped label);
+    * arrows: data from/to/relation, the two slot centres they connect, stroke
+      width and vertex count (the drawn endpoints sit on box borders that move
+      with the label, so they are deliberately excluded).
+
+    Object binding (node id -> object_id) is recorded separately and never
+    decides pass/fail.  Text-layer metrics go to `text_metrics_signature`.
     """
-    metrics = plan["metrics"]
-    nodes = metrics.get("nodes") or {}
+    root = probe.get("root") or {}
+    panel_labels = _panel_label_map(probe)
+    panels = []
+    for panel in probe.get("panels") or []:
+        panel_id = panel.get("panel_id")
+        panels.append(
+            {
+                "panel_id": panel_id,
+                "order": panel.get("order"),
+                "panel_label": panel_labels.get(panel_id),
+                "x": _norm_number(panel.get("x")),
+                "y": _norm_number(panel.get("y")),
+                "w": _norm_number(panel.get("w")),
+                "h": _norm_number(panel.get("h")),
+            }
+        )
+    panels.sort(key=lambda item: (item["order"] is None, item["order"], item["panel_id"] or ""))
+    nodes = {}
     centers = {}
-    for node_id, item in nodes.items():
-        box = item.get("box") or {}
-        if isinstance(box, dict) and "cx" in box and "cy" in box:
-            centers[node_id] = [round(float(box["cx"]), 2), round(float(box["cy"]), 2)]
+    for node in probe.get("nodes") or []:
+        node_id = node.get("node_id")
+        center = _node_slot_center(node)
+        centers[node_id] = center
+        nodes[node_id] = {"panel_id": node.get("panel_id"), "center": center}
     arrows = []
-    for primitive in plan.get("primitives") or []:
-        if "arrow" not in (primitive.get("cls") or "").split():
-            continue
-        data = primitive.get("data") or {}
+    for arrow in probe.get("arrows") or []:
         arrows.append(
             {
                 "data": {
-                    "from": data.get("from"),
-                    "to": data.get("to"),
-                    "relation": data.get("relation"),
+                    "from": arrow.get("from"),
+                    "to": arrow.get("to"),
+                    "relation": arrow.get("relation"),
                 },
-                "points": [centers.get(data.get("from")), centers.get(data.get("to"))],
-                "stroke_width": primitive.get("stroke_width"),
+                "points": [centers.get(arrow.get("from")), centers.get(arrow.get("to"))],
+                "stroke_width": _norm_number(arrow.get("stroke_width")),
+                "vertices": arrow.get("vertices"),
             }
         )
     return {
         "schema": STRUCTURE_SIGNATURE_SCHEMA,
-        "canvas": plan["canvas"],
-        "panel_boxes": metrics.get("panel_boxes"),
-        "nodes": {
-            node_id: {
-                "panel_id": item.get("panel_id"),
-                "lane": item.get("lane"),
-                "center": centers.get(node_id),
-            }
-            for node_id, item in sorted(nodes.items())
+        "canvas": {
+            "width_px": _norm_number(root.get("width")),
+            "height_px": _norm_number(root.get("height")),
+            "orientation": root.get("orientation") or orientation_hint,
         },
+        "panels": panels,
+        "nodes": {key: nodes[key] for key in sorted(nodes)},
         "arrows": arrows,
     }
 
@@ -105,52 +138,110 @@ def _signature_of(geometry):
     return sha256_text(json.dumps(geometry, ensure_ascii=False, sort_keys=True))
 
 
-def _object_binding(plan):
+def _layout_signature_from_probe(probe, orientation_hint=None):
+    return _signature_of(_structure_geometry_from_probe(probe, orientation_hint))
+
+
+def _object_binding_from_probe(probe):
     """node id -> panel_id / object_id, the semantic binding of each slot."""
+    rows = sorted((probe.get("nodes") or []), key=lambda item: str(item.get("node_id")))
     return {
-        node_id: {
-            "panel_id": item.get("panel_id"),
-            "object_id": item.get("object_id"),
+        node.get("node_id"): {
+            "panel_id": node.get("panel_id"),
+            "object_id": node.get("object_id"),
         }
-        for node_id, item in sorted((plan["metrics"].get("nodes") or {}).items())
+        for node in rows
     }
 
 
-def _object_binding_signature(plan):
-    """Digest of the slot -> object binding, reported next to the structure digest."""
-    binding = _object_binding(plan)
-    return sha256_text(json.dumps(binding, ensure_ascii=False, sort_keys=True))
+def _text_metrics_from_probe(probe):
+    """Informational text-layer facts read back from the written SVG.
 
-
-def _text_metrics_signature(plan):
-    """Informational digest of everything that depends on the label text.
-
-    Node box size, resolved font size, line count and the drawn arrow polyline
-    change whenever a label is re-worded.  Recording them separately lets a
-    reader see that the text layer changed while the structure stayed frozen;
-    the digest never decides pass/fail.
+    Box size, resolved font size and line count change whenever a label is
+    re-worded; the digest never decides pass/fail.
     """
-    metrics = plan["metrics"]
-    nodes = {
-        node_id: {
-            "box": item.get("box"),
-            "font_size_px": item.get("font_size_px"),
-            "line_count": len(item.get("lines") or []),
-            "lines": item.get("lines") or [],
+    lines_by_node = {}
+    for item in probe.get("texts") or []:
+        if "label" in (item.get("cls") or []) and item.get("node_id"):
+            lines_by_node.setdefault(item["node_id"], []).append(item.get("content") or "")
+    fonts_by_node = probe.get("label_fonts") or {}
+    nodes = {}
+    for node in sorted((probe.get("nodes") or []), key=lambda item: str(item.get("node_id"))):
+        node_id = node.get("node_id")
+        sizes = [entry.get("size") for entry in fonts_by_node.get(node_id) or [] if entry.get("size")]
+        lines = lines_by_node.get(node_id) or []
+        nodes[node_id] = {
+            "box": {
+                "x": _norm_number(node.get("x")),
+                "y": _norm_number(node.get("y")),
+                "w": _norm_number(node.get("w")),
+                "h": _norm_number(node.get("h")),
+            },
+            "font_size_px": _norm_number(min(sizes)) if sizes else None,
+            "lines": lines,
+            "line_count": len(lines),
         }
-        for node_id, item in sorted((metrics.get("nodes") or {}).items())
-    }
     drawn_arrows = [
         {
-            "data": primitive.get("data"),
-            "points": primitive.get("points"),
-            "stroke_width": primitive.get("stroke_width"),
+            "data": {"from": arrow.get("from"), "to": arrow.get("to"), "relation": arrow.get("relation")},
+            "points": arrow.get("points"),
+            "stroke_width": _norm_number(arrow.get("stroke_width")),
         }
-        for primitive in plan.get("primitives") or []
-        if "arrow" in (primitive.get("cls") or "").split()
+        for arrow in probe.get("arrows") or []
     ]
-    payload = {"nodes": nodes, "drawn_arrows": drawn_arrows}
-    return sha256_text(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    return {"nodes": nodes, "drawn_arrows": drawn_arrows}
+
+
+def _text_metrics_signature_from_probe(probe):
+    return _signature_of(_text_metrics_from_probe(probe))
+
+
+def _style_facts_from_probe(probe):
+    """Observable style facts of one written figure: colours, fonts, widths, objects."""
+    object_counts = {}
+    for node in probe.get("nodes") or []:
+        object_id = node.get("object_id")
+        object_counts[object_id] = object_counts.get(object_id, 0) + 1
+    return {
+        "fills": sorted(probe.get("fills") or []),
+        "strokes": sorted(probe.get("strokes") or []),
+        "stroke_widths": sorted(probe.get("stroke_widths") or []),
+        "font_families": sorted(probe.get("font_families") or []),
+        "font_sizes": sorted(probe.get("font_sizes") or []),
+        "object_counts": object_counts,
+        "relation_set": sorted(
+            [[arrow.get("from"), arrow.get("to"), arrow.get("relation")] for arrow in probe.get("arrows") or []]
+        ),
+        "node_count": len(probe.get("nodes") or []),
+        "arrow_count": len(probe.get("arrows") or []),
+    }
+
+
+def _expected_object_counts(asset_map):
+    """Per-figure object counts declared by the asset map occurrences."""
+    expected = {}
+    for entry in asset_map.get("entries") or []:
+        for occurrence in entry.get("occurrences") or []:
+            bucket = expected.setdefault(occurrence.get("figure_id"), {})
+            object_id = entry.get("object_id")
+            bucket[object_id] = bucket.get(object_id, 0) + 1
+    return expected
+
+
+def _figure_geometry_report(case, figure, probe):
+    """Signature, binding, text metrics, style facts and asset alignment of one figure."""
+    orientation = ((case.get("canvas") or {}).get("orientation")) or None
+    binding = _object_binding_from_probe(probe)
+    facts = _style_facts_from_probe(probe)
+    return {
+        "node_count": facts["node_count"],
+        "arrow_count": facts["arrow_count"],
+        "layout_signature": _layout_signature_from_probe(probe, orientation_hint=orientation),
+        "object_binding": binding,
+        "object_binding_signature": _signature_of(binding),
+        "text_metrics_signature": _text_metrics_signature_from_probe(probe),
+        "style_facts": facts,
+    }
 
 
 def _probe_facts(probe):
@@ -187,7 +278,11 @@ def _model_mismatches(case, figures_dir):
         if not svg_path.exists():
             mismatches[figure_id] = ["missing_output"]
             continue
-        probe = svg_probe.probe(svg_path)
+        try:
+            probe = svg_probe.probe(svg_path)
+        except Exception as exc:  # malformed XML must degrade, never crash
+            mismatches[figure_id] = ["malformed_svg:%s" % str(exc)[:160]]
+            continue
         actual = _probe_facts(probe)
         diffs = []
         for key in (
@@ -245,65 +340,116 @@ def _update_invariants_layout(out_dir, invariants, figure_reports):
     return invariants
 
 
+def _png_sha256(path):
+    path = pathlib.Path(path)
+    if not path.exists():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _model_reports(case, figures_dir, limits):
-    """Reports for figures actually written by the generator, read back from disk."""
+    """Reports for figures actually written by the generator, read back from disk.
+
+    The layout signature is read from the generator's SVG with the same probe
+    as the vector path, so a model figure is checked against a frozen snapshot
+    on the same structural geometry (canvas, panels, slots, arrows).  If the
+    tool wrote no PNG preview the accepted SVG is rasterised onto the same
+    canvas; an unreadable/malformed SVG is reported as incomplete so the caller
+    degrades to the vector renderer instead of crashing.
+    """
     from lib import svg_probe
 
+    canvas = spec.canvas_of(case)
+    expected_objects = _expected_object_counts(spec.build_asset_map(case, spec.load_symbols()))
     reports = []
     for figure in case["figures"]:
-        svg_path = figures_dir / ("%s.svg" % figure["figure_id"])
+        figure_id = figure["figure_id"]
+        svg_path = figures_dir / ("%s.svg" % figure_id)
         if not svg_path.exists():
             continue
-        text = svg_path.read_text(encoding="utf-8")
-        probe = svg_probe.probe(svg_path)
-        png_path = figures_dir / ("%s.png" % figure["figure_id"])
-        if not png_path.exists():
-            note = "png_preview_unavailable:model_backend"
-            if note not in limits:
-                limits.append(note)
-            png_path = None
+        try:
+            probe = svg_probe.probe(svg_path)
+            text = svg_path.read_text(encoding="utf-8", errors="replace")
+        except Exception:  # unparseable XML: skip -> caller degrades to vector
+            continue
+        png_path = figures_dir / ("%s.png" % figure_id)
+        png_source = None
+        if png_path.exists():
+            png_source = "generator"
+        else:
+            used = png_writer.rasterize_svg(svg_path, png_path, canvas["width_px"], canvas["height_px"])
+            if used and png_path.exists():
+                png_source = "rendered_from_svg"
+                note = "png_preview_rendered_from_svg:%s" % used
+                if note not in limits:
+                    limits.append(note)
+            else:
+                note = "png_preview_unavailable:model_backend"
+                if note not in limits:
+                    limits.append(note)
+                png_path = None
+        facts_report = _figure_geometry_report(case, figure, probe)
         reports.append(
             {
-                "figure_id": figure["figure_id"],
+                "figure_id": figure_id,
                 "svg": str(svg_path),
                 "svg_sha256": sha256_text(text),
                 "png": str(png_path) if png_path else None,
-                "node_count": len(probe["nodes"]),
-                "arrow_count": len(probe["arrows"]),
+                "png_source": png_source,
+                "node_count": facts_report["node_count"],
+                "arrow_count": facts_report["arrow_count"],
                 "panel_order": [panel["panel_id"] for panel in figure["panels"]],
                 "wrapped_nodes": [],
                 "producer": "model",
-                "layout_signature": None,
+                "layout_signature": facts_report["layout_signature"],
+                "object_binding": facts_report["object_binding"],
+                "object_binding_signature": facts_report["object_binding_signature"],
+                "text_metrics_signature": facts_report["text_metrics_signature"],
+                "style_facts": facts_report["style_facts"],
+                "asset_alignment": {
+                    "expected": expected_objects.get(figure_id) or {},
+                    "actual": facts_report["style_facts"]["object_counts"],
+                    "match": (expected_objects.get(figure_id) or {}) == facts_report["style_facts"]["object_counts"],
+                },
             }
         )
     return reports
 
 
 def _write_vector_figures(case, style, symbol_by_object, figures_dir, want_png, limits):
+    from lib import svg_probe
+
+    expected_objects = _expected_object_counts(spec.build_asset_map(case, spec.load_symbols()))
     reports = []
     for figure in case["figures"]:
+        figure_id = figure["figure_id"]
         plan = layout_engine.build_figure(figure, case, style, symbol_by_object)
         svg_text = svg_writer.render_svg(plan, style)
-        svg_path = figures_dir / ("%s.svg" % figure["figure_id"])
+        svg_path = figures_dir / ("%s.svg" % figure_id)
         svg_path.write_text(svg_text, encoding="utf-8")
 
         png_path = None
+        png_source = None
         if want_png:
-            target = figures_dir / ("%s.png" % figure["figure_id"])
+            target = figures_dir / ("%s.png" % figure_id)
             try:
                 png_writer.write_png(plan, style, target)
                 png_path = str(target)
+                png_source = "vector_png_writer"
             except png_writer.PreviewUnavailable as exc:
                 note = "png_preview_unavailable:%s" % exc
                 if note not in limits:
                     limits.append(note)
 
+        probe = svg_probe.probe(svg_path)
+        facts_report = _figure_geometry_report(case, figure, probe)
         reports.append(
             {
-                "figure_id": figure["figure_id"],
+                "figure_id": figure_id,
                 "svg": str(svg_path),
                 "svg_sha256": sha256_text(svg_text),
                 "png": png_path,
+                "png_source": png_source,
                 "node_count": plan["metrics"]["node_count"],
                 "arrow_count": plan["metrics"]["arrow_count"],
                 "panel_order": [panel["panel_id"] for panel in figure["panels"]],
@@ -311,10 +457,16 @@ def _write_vector_figures(case, style, symbol_by_object, figures_dir, want_png, 
                     node_id for node_id, lines in plan["metrics"]["wrap"].items() if len(lines) > 1
                 ),
                 "producer": "vector",
-                "layout_signature": _layout_signature(plan),
-                "object_binding": _object_binding(plan),
-                "object_binding_signature": _object_binding_signature(plan),
-                "text_metrics_signature": _text_metrics_signature(plan),
+                "layout_signature": facts_report["layout_signature"],
+                "object_binding": facts_report["object_binding"],
+                "object_binding_signature": facts_report["object_binding_signature"],
+                "text_metrics_signature": facts_report["text_metrics_signature"],
+                "style_facts": facts_report["style_facts"],
+                "asset_alignment": {
+                    "expected": expected_objects.get(figure_id) or {},
+                    "actual": facts_report["style_facts"]["object_counts"],
+                    "match": (expected_objects.get(figure_id) or {}) == facts_report["style_facts"]["object_counts"],
+                },
             }
         )
     return reports
@@ -390,6 +542,7 @@ def render(
                             "command": call["command"],
                             "prompt_chars": len(prompt),
                             "output_bytes": call["bytes"],
+                            "output_sha256": call.get("sha256"),
                         }
                     )
                 backend = "model"
@@ -397,6 +550,8 @@ def render(
                 backend = "vector_fallback"
                 fallback_reason = "model_call_failed:%s" % exc
                 limits.append("model_backend_unavailable:%s" % exc)
+                if "timeout" in str(exc).lower():
+                    limits.append("model_call_timeout:%s" % exc)
 
     if backend == "model":
         mismatches = _model_mismatches(case, figures_dir)
@@ -426,6 +581,7 @@ def render(
                             "command": call["command"],
                             "prompt_chars": len(retry_prompt),
                             "output_bytes": call["bytes"],
+                            "output_sha256": call.get("sha256"),
                         }
                     )
             except model_adapter.ModelUnavailable as exc:
@@ -438,9 +594,19 @@ def render(
                     "%s:%s" % (figure_id, " | ".join(items[:2]))
                     for figure_id, items in sorted(mismatches_after.items())
                 )
+                malformed = sorted(
+                    figure_id
+                    for figure_id, items in mismatches_after.items()
+                    if any(str(item).startswith("malformed_svg") for item in items)
+                )
                 backend = "vector_fallback"
-                fallback_reason = "object_count_mismatch_after_retry:%s" % detail
-                limits.append("object_count_mismatch_after_retry")
+                if malformed:
+                    limits.append("model_output_malformed")
+                if malformed and len(malformed) == len(mismatches_after):
+                    fallback_reason = "model_output_malformed:%s" % detail
+                else:
+                    fallback_reason = "object_count_mismatch_after_retry:%s" % detail
+                    limits.append("object_count_mismatch_after_retry")
                 limits.append("object_count_mismatch_after_retry_detail:%s" % detail)
             else:
                 model_retry["status"] = "passed_after_retry"
@@ -570,6 +736,37 @@ def render(
         model_execution_kind = "controlled_stub_generator" if generator else "managed_image_tool"
     else:
         model_execution_kind = "vector_fallback"
+    model_tool_invoked = bool(model_calls)
+    image_model_executed = bool(backend == "model" and model_calls and not generator)
+    image_model = {
+        "executed": image_model_executed,
+        "tool_invoked": model_tool_invoked,
+        "execution_kind": model_execution_kind,
+        "tool": capability.get("tool"),
+        "tool_key": capability.get("key"),
+        "tool_version": capability.get("version"),
+        "model": capability.get("model"),
+        "source": capability.get("source"),
+        "capability_reason": capability.get("reason"),
+        "calls": [
+            {
+                "figure_id": call.get("figure_id"),
+                "attempt": call.get("attempt"),
+                "output_bytes": call.get("output_bytes"),
+                "output_sha256": call.get("output_sha256"),
+            }
+            for call in model_calls
+        ],
+        "note": (
+            "real image tool executed"
+            if image_model_executed
+            else (
+                "controlled stub generator only; not a real image model"
+                if model_tool_invoked
+                else "image model not executed; vector renderer used"
+            )
+        ),
+    }
     manifest = {
         "case_id": case["case_id"],
         "backend": backend,
@@ -578,6 +775,9 @@ def render(
         "degradation_backend": backend,
         "generator_override": bool(generator),
         "model_execution_kind": model_execution_kind,
+        "image_model_executed": image_model_executed,
+        "model_tool_invoked": model_tool_invoked,
+        "image_model": image_model,
         "mode": mode,
         "seed": seed,
         "palette_variant": style["palette_variant"],

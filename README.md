@@ -159,3 +159,13 @@ python contract_guard.py --case /input/case.json --result /app/output/result.jso
 
 `result.status` 与 `series_audit.overall_status` 由同一个四维聚合函数产出，`structure_status` 直取
 `structure_preserved`；冻结检查通过时也会在 `evidence` 里留下一条 pass 记录。
+
+## v0.8.9 第三轮返修
+
+- 结构签名改为从 SVG 探针回读（schema 3.0），矢量与模型路径同一口径；模型路径不再返回
+  `layout_signature: null`，并附带 `style_facts` 与 `asset_alignment`。
+- 模型失败模式补齐：畸形 XML、超时、缺 PNG（栅格化补齐）、错画布 PNG、运行后像素篡改。
+- 预览一致性：`svg_png_same_canvas` + `svg_png_content_registration` + `png_audit` 配准与 sha 校验。
+- 长标签按槽位预算换行/缩字号/词内硬断，不再把节点框撑出面板；`SKILL.md` 压到 ≤7500 字节。
+- 外部 `case_id` 覆盖（`--case-id` / `case_id.txt` / 环境变量）与 `case_id_provenance`。
+- `baseline_compare.py` 默认报告移出包目录。

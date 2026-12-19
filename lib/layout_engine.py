@@ -47,7 +47,18 @@ def _wrap_label(text, size_px, max_width, max_lines=2, safety=1.0):
         lines = textmetrics.wrap_text(text, candidate, max_width, max_lines, safety)
         if lines is not None:
             return lines, candidate
-    return textmetrics.wrap_text(text, size_px, max_width, 3, safety) or [text], size_px
+    lines = textmetrics.wrap_text(text, size_px, max_width, 3, safety)
+    if lines is not None:
+        return lines, size_px
+    # Word boundaries exhausted: break inside a word at the smallest ladder size
+    # rather than returning one over-wide line that drags the box off canvas.
+    for factor in (0.95, 0.9, 0.85, 0.8):
+        candidate = round(size_px * factor, 2)
+        lines = textmetrics.wrap_text_hard(text, candidate, max_width, 3, safety)
+        if lines is not None:
+            return lines, candidate
+    floor = round(size_px * 0.8, 2)
+    return textmetrics.wrap_text_hard(text, floor, max_width, None, safety) or [text], floor
 
 
 def build_figure(figure, case, style, symbol_by_object):
@@ -214,9 +225,13 @@ def _place_nodes(
         slot = index % max(1, per_lane)
         text = node.get("label") or node["node_id"]
         symbol_name = symbol_by_object.get(node["object_id"], "process")
+        # The text budget is what remains of 62% of the slot after the symbol
+        # and padding: the box must stay inside its slot, so a long label wraps
+        # instead of growing the box past the panel edge.
+        slot_budget = (avail_w / max(1, per_lane)) * 0.62
         max_text_w = max(
             style["node_min_width_px"] - symbol_size - 3 * pad,
-            (avail_w / max(1, per_lane)) * 0.62,
+            slot_budget - symbol_size - 3 * pad,
         )
         lines, used_size = _wrap_label(text, node_size, max_text_w, 2, safety)
         widest = max(textmetrics.text_width(line, used_size, safety) for line in lines)
@@ -283,6 +298,10 @@ def _place_nodes(
                     "node-id": node["node_id"],
                     "object-id": node["object_id"],
                     "panel-id": panel["panel_id"],
+                    # Slot centre (text-independent): the drawn box height and
+                    # width follow the wrapped label, its centre does not.
+                    "cx": box["cx"],
+                    "cy": box["cy"],
                 },
             }
         )

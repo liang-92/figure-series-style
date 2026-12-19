@@ -101,8 +101,9 @@ def validate(value, schema, path, errors, allow_extra=True):
         )
 
 
-def check(case_path, result_path):
+def check(case_path, result_path, expected_case_id=None):
     case = json.loads(pathlib.Path(case_path).read_text(encoding="utf-8"))
+    case_id_expected = expected_case_id if expected_case_id else case.get("case_id")
     result_file = pathlib.Path(result_path)
     if not result_file.exists():
         return {
@@ -135,12 +136,12 @@ def check(case_path, result_path):
     else:
         validate(result, schema, "result", errors)
 
-    if "case_id" in result and case.get("case_id") and result["case_id"] != case["case_id"]:
+    if "case_id" in result and case_id_expected and result["case_id"] != case_id_expected:
         errors.append(
             {
                 "path": "result.case_id",
                 "problem": "case_id mismatch",
-                "expected": case["case_id"],
+                "expected": case_id_expected,
                 "actual": result["case_id"],
             }
         )
@@ -158,6 +159,7 @@ def main(argv=None):
     parser.add_argument("--result", required=False)
     parser.add_argument("--json", action="store_true", help="machine readable output only")
     parser.add_argument("--emit-contract", action="store_true")
+    parser.add_argument("--case-id", default=None, help="expected case_id when it differs from case.json")
     args = parser.parse_args(argv)
 
     if args.emit_contract:
@@ -167,7 +169,7 @@ def main(argv=None):
         parser.error("--case and --result are required unless --emit-contract is used")
 
     try:
-        report = check(args.case, args.result)
+        report = check(args.case, args.result, expected_case_id=args.case_id)
     except (OSError, ValueError) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
         return 3

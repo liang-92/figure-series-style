@@ -131,14 +131,34 @@ def generate(prompt, out_path, tool, timeout=150, generator=None):
     prompt_file = out_path.with_suffix(".prompt.txt")
     prompt_file.write_text(prompt, encoding="utf-8")
     command = command_base + ["--prompt-file", str(prompt_file), "--out", str(out_path)]
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    # The wall-clock budget is a runtime fact (the platform can change it); an
+    # explicit override keeps timeout handling testable without a 150 s sleep.
+    try:
+        timeout = float(os.environ.get("FIGURE_MODEL_TIMEOUT_SEC", timeout))
+    except (TypeError, ValueError):
+        pass
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ModelUnavailable("tool_timeout:%.1fs" % timeout)
+    except OSError as exc:
+        raise ModelUnavailable("tool_not_runnable:%s" % exc)
     if completed.returncode != 0:
         raise ModelUnavailable(
             "tool_exit_%d: %s" % (completed.returncode, (completed.stderr or "").strip()[:400])
         )
     if not out_path.exists() or out_path.stat().st_size < 300:
         raise ModelUnavailable("tool_wrote_no_usable_file")
-    return {"path": str(out_path), "bytes": out_path.stat().st_size, "command": command}
+    import hashlib
+
+    output_sha256 = hashlib.sha256(out_path.read_bytes()).hexdigest()
+    return {
+        "path": str(out_path),
+        "bytes": out_path.stat().st_size,
+        "sha256": output_sha256,
+        "command": command,
+        "timeout_sec": timeout,
+    }
 
 
 def describe(probe_result):

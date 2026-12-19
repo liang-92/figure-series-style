@@ -106,7 +106,7 @@ python contract_guard.py --emit-contract
 ## compliance_check.py
 
 ```
-python compliance_check.py --package . [--report reports/compliance_report.json]
+python compliance_check.py --package . [--report /tmp/compliance_report.json]
 ```
 
 六项：文件数 ≤50、单文件 ≤500KB、总计 ≤2MB、无二进制/base64、无符号链接、无凭证；
@@ -121,7 +121,8 @@ python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--
 两臂都用同一个渲染器与同一个探针，区别只在输入：Skill 臂按声明顺序与长标签保留完整规则，可加
 `--frozen` 复用冻结样式/素材映射；naive 臂按"整图重画"构造（样式按图轮换调色板/字体/线宽、箭头
 退化为顺序链、长标签截断到 12 字符 + 省略号）。输出结构保真度、文字准确率、样式一致性三项指标的
-每案例值与聚合值，报告保留两组真实产物目录（`skill/` 与 `naive/`）。
+每案例值与聚合值，报告保留两组真实产物目录（`skill/` 与 `naive/`）。`--report` 省略时写到包外临时目录
+（`tempfile.mkdtemp(prefix="figure-series-style_gain_")`），包内不建 `reports/`，运行不污染包目录。
 
 ## 示例案例（examples/）
 
@@ -163,6 +164,44 @@ python style_check.py --case selftest/cases/series_add_4th.json --out /app/outpu
 
 manifest 会写 `style_reused_from_frozen`、`frozen_source`、`frozen_snapshot_sha256`；新增对象须在
 `assets[]` 标 `"new": true`，已登记对象的 `symbol` 一旦变化即 `SpecError`。
+
+### 外部 `case_id` 覆盖（v0.8.9）
+
+```bash
+python run_case.py --case /input/case.json --out /app/output --case-id <外部清单的 case_id>
+# 或把一行 case_id 写进 case.json 同目录的 case_id.txt；或设 FIGURE_SERIES_CASE_ID / CASE_ID
+```
+
+优先级：`--case-id` > `case_id.txt` > 环境变量 > `case.json` 内嵌值。`result.case_id_provenance`
+记录 `source`、`input_case_id`、`overridden`；`contract_guard.py` 同步接受 `--case-id`。
+输入文件原样挂载且内嵌 id 与外部清单不一致时（例如探针复用主案例的 case.json），只有由编排器
+传入显式 id 才能对齐清单；包内不会按目录名或内容猜测外部 id。
+
+### 失败与降级细则
+
+- 参考样式不完整：按 `configs/style_default.json` 补齐并记 `defaulted_keys` 与逐项
+  `defaulted_entries`（值、来源、依据），不虚构 HEX 或字号。
+- 图数/素材变化：按 case 循环，禁止写死 2/3/4 图，禁止按对象名猜素材 id；`asset_id` 与
+  `object_id` 原样取自 case。5 图实测见自测 `figure_count_5`。
+- 批量异常（只记录、不误伤正常图）：manifest 声明的 `series_*.svg` 缺图记 `missing` 并跳过；
+  同 `schema_id` 下 `columns` 不一致记 `data_column_mismatch`；同列单位不一致记
+  `data_unit_mismatch`；外加列未声明、绑定/样本数无效等。全部写入 `result.json.anomalies` 与
+  `data_mapping.json.anomalies`，顶层 `status` 仍按四维与契约判定（可交付时维持 `ok`）。
+- 对象数不符：判失败，只重生成一次（`model_retry.attempted=true`，prompt 追加 `[RETRY 1/1]`）；
+  仍不符 `model_retry.status=failed_after_retry`、回退矢量并写 `object_count_mismatch_after_retry`
+  与 `object_count_mismatch_after_retry_detail`。
+- 模型畸形输出（非法 XML 等）：按不符处理并重试一次，仍失败 `fallback_reason=model_output_malformed:*`，
+  `limits` 含 `model_output_malformed`，回退矢量。
+- 模型超时：默认 150 s（可用环境变量 `FIGURE_MODEL_TIMEOUT_SEC` 覆盖），超时
+  `fallback_reason=model_call_failed:tool_timeout:*`，`limits` 含 `model_call_timeout:*`。
+- 模型产物缺 PNG：按已接受 SVG 用同一画布栅格化预览（`png_source=rendered_from_svg`，
+  `limits` 含 `png_preview_rendered_from_svg:*`）；PNG 画布与 SVG/案例画布不符时
+  `svg_png_same_canvas`、`png_preview` 判 fail。
+- 字体缺失：按 `font_family` 逐级回退，`font_resolution` 记录 requested_stack / resolved_family /
+  resolved_path / fallback_level / basis；无可用字体文件时才用 `table:builtin`，首项缺失不算失败。
+- 长标签：换行预算 = 槽位 62% − 符号 − 3×padding；2 行放不下逐级缩到 0.8 倍字号，仍放不下允许
+  3 行；单词边界用尽时按字符硬断（`textmetrics.wrap_text_hard`），保证节点框留在槽位内。
+- 预算耗尽（单案例 64 次模型请求、900 秒、单次响应含推理 ≤16384 tokens）：先交已完成图，其余写 `limits`。
 
 ### 模型路径与能力探测
 

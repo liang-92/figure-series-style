@@ -17,6 +17,7 @@ Exit codes:
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import struct
@@ -30,7 +31,7 @@ sys.path.insert(0, str(PACKAGE_ROOT))
 import contract_guard  # noqa: E402
 import render_series  # noqa: E402
 import style_check  # noqa: E402
-from lib import series_audit, spec  # noqa: E402
+from lib import png_writer, series_audit, spec  # noqa: E402
 
 AUDIT_PARAM_TO_GLOBAL_CHECK = {
     "node_min_size_px": "global/node_size_floor",
@@ -283,6 +284,135 @@ def _artifact_path(target, out_dir, figures):
     return str(target)
 
 
+CASE_ID_ENV_KEYS = ("FIGURE_SERIES_CASE_ID", "CASE_ID")
+CASE_ID_SIDECAR = "case_id.txt"
+
+
+def resolve_case_id(raw, case_path, override=None):
+    """Decide which case_id goes into result.json and record where it came from.
+
+    The id normally mirrors case.json verbatim.  A harness that mounts a case
+    file under an externally assigned id (for example a probe that reuses a
+    primary case input byte for byte) can pass `--case-id`, set
+    FIGURE_SERIES_CASE_ID / CASE_ID, or drop a one-line `case_id.txt` beside
+    case.json.  The embedded value is kept as `input_case_id` so the override
+    is always auditable and never silently rewrites the input.
+    """
+    input_case_id = raw.get("case_id") if isinstance(raw, dict) else None
+    value = input_case_id
+    source = "case_json"
+    sidecar = pathlib.Path(case_path).resolve().parent / CASE_ID_SIDECAR
+    if override is not None and str(override).strip():
+        value, source = str(override).strip(), "cli:--case-id"
+    elif sidecar.is_file():
+        lines = [
+            line.strip()
+            for line in sidecar.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip()
+        ]
+        if lines:
+            value, source = lines[0], "sidecar:%s" % CASE_ID_SIDECAR
+    else:
+        for key in CASE_ID_ENV_KEYS:
+            env_value = os.environ.get(key)
+            if env_value and env_value.strip():
+                value, source = env_value.strip(), "env:%s" % key
+                break
+    return value, {
+        "case_id": value,
+        "input_case_id": input_case_id,
+        "source": source,
+        "overridden": value != input_case_id,
+        "rule": "cli --case-id > case_id.txt beside case.json > FIGURE_SERIES_CASE_ID/CASE_ID env > case.json",
+    }
+
+
+def _svg_content_bbox(path):
+    """Axis-aligned bounding box of the drawn shapes in an SVG (canvas rect excluded)."""
+    try:
+        root = ET.parse(path).getroot()
+    except Exception:
+        return None
+    xs = []
+    ys = []
+
+    def add(x0, y0, x1, y1):
+        xs.extend([float(x0), float(x1)])
+        ys.extend([float(y0), float(y1)])
+
+    for element in root.iter():
+        tag = element.tag.rsplit("}", 1)[-1].lower()
+        classes = (element.get("class") or "").split()
+        if "canvas" in classes:
+            continue
+        if tag == "rect":
+            x = _svg_num(element.get("x"), 0.0)
+            y = _svg_num(element.get("y"), 0.0)
+            w = _svg_num(element.get("width"), 0.0)
+            h = _svg_num(element.get("height"), 0.0)
+            if w > 0 and h > 0:
+                add(x, y, x + w, y + h)
+        elif tag == "circle":
+            cx = _svg_num(element.get("cx"), 0.0)
+            cy = _svg_num(element.get("cy"), 0.0)
+            r = _svg_num(element.get("r"), 0.0)
+            if r > 0:
+                add(cx - r, cy - r, cx + r, cy + r)
+        elif tag == "line":
+            add(
+                _svg_num(element.get("x1"), 0.0),
+                _svg_num(element.get("y1"), 0.0),
+                _svg_num(element.get("x2"), 0.0),
+                _svg_num(element.get("y2"), 0.0),
+            )
+        elif tag in ("polygon", "polyline"):
+            numbers = [float(item) for item in re.findall(r"-?\d+(?:\.\d+)?", element.get("points") or "")]
+            for index in range(0, len(numbers) - 1, 2):
+                xs.append(numbers[index])
+                ys.append(numbers[index + 1])
+    if not xs or not ys:
+        return None
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _png_ink_bbox(path, threshold=12):
+    """Bounding box of pixels that differ from the corner background colour."""
+    try:
+        from PIL import Image, ImageChops
+    except Exception:
+        return None
+    try:
+        with Image.open(path) as handle:
+            image = handle.convert("RGB")
+        background = image.getpixel((0, 0))
+        base = Image.new("RGB", image.size, background)
+        diff = ImageChops.difference(image, base).convert("L")
+        mask = diff.point(lambda value: 255 if value > threshold else 0)
+        box = mask.getbbox()
+    except Exception:
+        return None
+    if not box:
+        return None
+    return [box[0], box[1], box[2] - 1, box[3] - 1]
+
+
+def _bbox_registration(svg_box, png_box, width, height):
+    if not svg_box or not png_box:
+        return False, {
+            "svg_content_bbox": svg_box,
+            "png_ink_bbox": png_box,
+            "reason": "bbox_unavailable",
+        }
+    tolerance = max(8, int(round(0.01 * min(width, height))))
+    deltas = [round(abs(float(a) - float(b)), 2) for a, b in zip(svg_box, png_box)]
+    return max(deltas) <= tolerance, {
+        "svg_content_bbox": svg_box,
+        "png_ink_bbox": png_box,
+        "max_edge_delta_px": max(deltas),
+        "tolerance_px": tolerance,
+    }
+
+
 def _output_contract_self():
     """Package self-description, kept out of the case-declared contract."""
     return {
@@ -404,147 +534,9 @@ def _status_detail(dimensions, prefix="图已密封", failures=None, audit=None)
     return "%s；四维全过，SVG+PNG 已写出" % prefix
 
 
-def _png_color(value):
-    """Parse #rgb/#rrggbb/named basics for the Pillow fallback preview."""
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if not text or text in ("none", "transparent"):
-        return None
-    named = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "blue": "#0000ff", "green": "#008000"}
-    text = named.get(text, text)
-    if not text.startswith("#"):
-        return None
-    body = text[1:]
-    if len(body) == 3:
-        body = "".join(ch * 2 for ch in body)
-    if len(body) != 6:
-        return None
-    try:
-        return tuple(int(body[index : index + 2], 16) for index in (0, 2, 4))
-    except ValueError:
-        return None
-
-
-def _render_svg_png_pillow(svg_path, png_path, width, height):
-    """Best-effort pure-Pillow preview when no SVG raster backend is installed.
-
-    It covers the basic shapes and text used by organizer schematics; complex
-    effects are intentionally ignored in this fallback.  Never raises.
-    """
-    try:
-        from PIL import Image, ImageDraw
-        import re
-
-        root = ET.parse(svg_path).getroot()
-        image = Image.new("RGBA", (int(width), int(height)), (255, 255, 255, 0))
-        draw = ImageDraw.Draw(image)
-        number = re.compile(r"-?\d+(?:\.\d+)?")
-
-        def _nums(text):
-            return [float(item) for item in number.findall(str(text or ""))]
-
-        def _paint(element, inherited_fill=None, inherited_stroke=None, inherited_width=1.0):
-            fill_attr = element.get("fill")
-            stroke_attr = element.get("stroke")
-            fill = _png_color(fill_attr) if fill_attr is not None else inherited_fill
-            stroke = _png_color(stroke_attr) if stroke_attr is not None else inherited_stroke
-            try:
-                stroke_width = int(round(float(element.get("stroke-width") or inherited_width)))
-            except (TypeError, ValueError):
-                stroke_width = 1
-            tag = element.tag.rsplit("}", 1)[-1].lower()
-            if tag == "rect":
-                x = float(element.get("x") or 0)
-                y = float(element.get("y") or 0)
-                w = float(element.get("width") or 0)
-                h = float(element.get("height") or 0)
-                if w > 0 and h > 0:
-                    draw.rectangle([x, y, x + w, y + h], fill=fill, outline=stroke, width=max(stroke_width, 1) if stroke else 1)
-                return
-            if tag in ("circle", "ellipse"):
-                cx = float(element.get("cx") or 0)
-                cy = float(element.get("cy") or 0)
-                if tag == "circle":
-                    rx = ry = float(element.get("r") or 0)
-                else:
-                    rx = float(element.get("rx") or 0)
-                    ry = float(element.get("ry") or 0)
-                if rx > 0 and ry > 0:
-                    draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=stroke, width=max(stroke_width, 1) if stroke else 1)
-                return
-            if tag == "line":
-                coords = [float(element.get("x1") or 0), float(element.get("y1") or 0), float(element.get("x2") or 0), float(element.get("y2") or 0)]
-                if stroke:
-                    draw.line(coords, fill=stroke, width=max(stroke_width, 1))
-                return
-            if tag in ("polygon", "polyline"):
-                values = _nums(element.get("points"))
-                points = [(values[index], values[index + 1]) for index in range(0, len(values) - 1, 2)]
-                if len(points) >= 2:
-                    if tag == "polygon":
-                        draw.polygon(points, fill=fill, outline=stroke)
-                    else:
-                        draw.line(points, fill=stroke, width=max(stroke_width, 1) if stroke else 1)
-                return
-            if tag == "text":
-                text = "".join(element.itertext()).strip()
-                if text:
-                    x = float(element.get("x") or 0)
-                    y = float(element.get("y") or 0)
-                    size = 12
-                    try:
-                        size = max(8, int(round(float(str(element.get("font-size") or "12").replace("px", "")))))
-                    except ValueError:
-                        size = 12
-                    draw.text((x, y - size), text, fill=stroke or fill or (0, 0, 0, 255))
-                return
-
-        def _walk(element, fill=None, stroke=None, width=1.0):
-            fill_attr = element.get("fill")
-            stroke_attr = element.get("stroke")
-            fill = _png_color(fill_attr) if fill_attr is not None else fill
-            stroke = _png_color(stroke_attr) if stroke_attr is not None else stroke
-            try:
-                width = float(element.get("stroke-width") or width)
-            except (TypeError, ValueError):
-                pass
-            tag = element.tag.rsplit("}", 1)[-1].lower()
-            if tag not in ("svg", "g", "defs", "symbol", "marker", "clippath", "title", "desc"):
-                _paint(element, fill, stroke, width)
-            for child in list(element):
-                _walk(child, fill, stroke, width)
-
-        _walk(root)
-        image.save(png_path, format="PNG")
-        return "pillow_fallback"
-    except Exception:
-        return None
-
-
 def _render_svg_png(svg_path, png_path, width, height):
     """Best-effort raster preview for an ingested SVG; never raises."""
-    try:
-        import cairosvg
-        cairosvg.svg2png(
-            url=str(svg_path),
-            write_to=str(png_path),
-            output_width=width,
-            output_height=height,
-        )
-        return "cairosvg"
-    except Exception:
-        pass
-    for command in (
-        ["rsvg-convert", "-w", str(width), "-h", str(height), "-o", str(png_path), str(svg_path)],
-        ["resvg", "--width", str(width), "--height", str(height), str(svg_path), str(png_path)],
-    ):
-        try:
-            subprocess.run(command, check=True, capture_output=True, timeout=30)
-            return command[0]
-        except Exception:
-            continue
-    return _render_svg_png_pillow(svg_path, png_path, width, height)
+    return png_writer.rasterize_svg(svg_path, png_path, width, height)
 
 
 def _sha(path):
@@ -896,15 +888,54 @@ def build_dimensions(case, manifest, report, out_dir):
         else None
     )
     png_reports = []
+    canvas_rows = []
+    registration_rows = []
     for entry in manifest["figures"]:
         has_background, background_detail = _svg_background_rule(entry["svg"])
         if entry.get("png"):
             _normalize_png_alpha(entry["png"], has_background)
         info = _png_info(entry["png"]) if entry.get("png") else None
+        if info:
+            # Bind the preview bytes that are actually on disk now (after any
+            # alpha normalisation) so a later rewrite of the PNG is detectable.
+            entry["png_sha256"] = info["sha256"]
+            entry["png_bytes"] = info["bytes"]
+            entry["png_canvas"] = [info["width"], info["height"]]
+        svg_canvas = _svg_canvas(entry["svg"]) if pathlib.Path(entry["svg"]).exists() else None
+        png_canvas = [info["width"], info["height"]] if info else None
+        canvas_rows.append(
+            {
+                "figure_id": entry["figure_id"],
+                "svg_canvas": list(svg_canvas) if svg_canvas else None,
+                "png_canvas": png_canvas,
+                "case_canvas": list(png_expected) if png_expected else None,
+                "match": bool(svg_canvas and png_canvas and (not png_expected or tuple(png_canvas) == png_expected)),
+            }
+        )
+        if info and svg_canvas:
+            svg_box = _svg_content_bbox(entry["svg"])
+            png_box = _png_ink_bbox(entry["png"])
+            ok_registration, detail = _bbox_registration(svg_box, png_box, info["width"], info["height"])
+            registration_rows.append(
+                {
+                    "figure_id": entry["figure_id"],
+                    "match": ok_registration,
+                    **detail,
+                }
+            )
+        else:
+            registration_rows.append(
+                {
+                    "figure_id": entry["figure_id"],
+                    "match": False,
+                    "reason": "preview_or_svg_unavailable",
+                }
+            )
         png_reports.append(
             {
                 "figure_id": entry["figure_id"],
                 "png": entry.get("png"),
+                "png_source": entry.get("png_source"),
                 "readable": bool(info),
                 "width": info["width"] if info else None,
                 "height": info["height"] if info else None,
@@ -922,6 +953,8 @@ def build_dimensions(case, manifest, report, out_dir):
         for item in png_reports
         if item["readable"] and png_expected and (item["width"], item["height"]) != png_expected
     ]
+    canvas_bad = [row["figure_id"] for row in canvas_rows if not row["match"]]
+    registration_bad = [row["figure_id"] for row in registration_rows if not row["match"]]
     artefacts = [
         "invariants.json",
         "invariant.json",
@@ -955,6 +988,20 @@ def build_dimensions(case, manifest, report, out_dir):
             "actual": png_reports,
             "detail": {"missing": png_missing, "wrong_size": png_size_bad, "canvas": png_expected},
         },
+        {
+            "name": "svg_png_same_canvas",
+            "status": "pass" if not canvas_bad else "fail",
+            "expected": "SVG width/height == PNG width/height == case canvas for every figure",
+            "actual": canvas_rows,
+            "detail": {"mismatched": canvas_bad},
+        },
+        {
+            "name": "svg_png_content_registration",
+            "status": "pass" if not registration_bad else "fail",
+            "expected": "PNG ink bounding box matches the SVG content bounding box within tolerance",
+            "actual": registration_rows,
+            "detail": {"mismatched": registration_bad},
+        },
     ]
 
     dimensions = {}
@@ -973,21 +1020,41 @@ def build_dimensions(case, manifest, report, out_dir):
             "checks_failed": failed,
             "evidence": sorted({check["name"] for check in checks}),
         }
+    dimensions["delivery_compliance"]["preview_binding"] = {
+        "canvas_rows": canvas_rows,
+        "registration_rows": registration_rows,
+    }
     return dimensions
 
 
-def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=None, generator=None, resources=None):
+def run(
+    case_path,
+    out_dir,
+    mode="auto",
+    want_png=True,
+    frozen=None,
+    freeze_to=None,
+    generator=None,
+    resources=None,
+    case_id_override=None,
+):
     try:
         raw = json.loads(pathlib.Path(case_path).read_text(encoding="utf-8"))
     except Exception as exc:
         return _write_invalid_result({}, case_path, out_dir, "case.json is not readable JSON: %s" % exc)
     if not isinstance(raw, dict):
         return _write_invalid_result(raw, case_path, out_dir, "case.json root is not an object")
+    resolved_case_id, case_id_provenance = resolve_case_id(raw, case_path, case_id_override)
     if ("input_files" in raw or "files" in raw) and "figures" not in raw:
         try:
-            return run_manifest_mode(raw, case_path, out_dir)
+            payload = run_manifest_mode(raw, case_path, out_dir)
         except Exception as exc:
             return _write_invalid_result(raw, case_path, out_dir, "manifest input could not be ingested: %s" % exc)
+        if case_id_provenance["overridden"]:
+            payload["result"]["case_id"] = resolved_case_id
+            payload["result"]["case_id_provenance"] = case_id_provenance
+            spec.write_json(payload["result_path"], payload["result"])
+        return payload
     missing = [key for key in CORE_CASE_KEYS if key not in raw]
     if missing:
         return _write_invalid_result(raw, case_path, out_dir, "core case keys missing: %s" % ", ".join(missing))
@@ -1007,6 +1074,10 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
             generator=generator,
             resources=resources,
         )
+        manifest["case_id_provenance"] = case_id_provenance
+        if case_id_provenance["overridden"]:
+            manifest["case_id"] = resolved_case_id
+        spec.write_json(pathlib.Path(out_dir) / "manifest.json", manifest)
         report = style_check.check(case_path, out_dir, frozen_dir=frozen)
     except spec.SpecError as exc:
         return _write_invalid_result(raw, case_path, out_dir, exc)
@@ -1075,6 +1146,9 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         out_dir,
     )
     dimensions = build_dimensions(case, manifest, report, out_dir)
+    # Persist the preview bindings (png_sha256/png_bytes/png_canvas) written by
+    # build_dimensions so manifest.json and result.json describe the same bytes.
+    spec.write_json(pathlib.Path(out_dir) / "manifest.json", manifest)
     audit_report = audit.get("consistency_report") or {}
     audit_failed_params = [
         str(item.get("parameter"))
@@ -1128,7 +1202,8 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         )
 
     result = {
-        "case_id": case["case_id"],
+        "case_id": resolved_case_id,
+        "case_id_provenance": case_id_provenance,
         "skill": "figure-series-style",
         "status": external_status,
         "status_detail": status_detail,
@@ -1138,6 +1213,9 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
         "fallback_reason": manifest["fallback_reason"],
         "degradation_path": manifest.get("degradation_path"),
         "model_execution_kind": manifest.get("model_execution_kind"),
+        "image_model_executed": manifest.get("image_model_executed"),
+        "model_tool_invoked": manifest.get("model_tool_invoked"),
+        "image_model": manifest.get("image_model"),
         "style_validation_status": style_validation_status,
         "style_validation_reason": style_validation_reason,
         "local_strict_score": None,
@@ -1186,9 +1264,13 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
                 "svg_sha256": entry["svg_sha256"],
                 "node_count": entry["node_count"],
                 "arrow_count": entry["arrow_count"],
+                "png_source": entry.get("png_source"),
                 "layout_signature": entry.get("layout_signature"),
+                "object_binding": entry.get("object_binding"),
                 "object_binding_signature": entry.get("object_binding_signature"),
                 "text_metrics_signature": entry.get("text_metrics_signature"),
+                "style_facts": entry.get("style_facts"),
+                "asset_alignment": entry.get("asset_alignment"),
                 "png_mode": ("RGBA" if info["color_type"] == 6 else "RGB") if info else None,
                 "alpha": bool(info and info["color_type"] == 6),
                 "alpha_basis": _alpha_basis(has_background, background_detail),
@@ -1199,7 +1281,7 @@ def run(case_path, out_dir, mode="auto", want_png=True, frozen=None, freeze_to=N
     result_path = pathlib.Path(out_dir) / "result.json"
     spec.write_json(result_path, result)
 
-    verdict = contract_guard.check(case_path, result_path)
+    verdict = contract_guard.check(case_path, result_path, expected_case_id=resolved_case_id)
     font_failures = [
         check["name"]
         for check in report["checks"]
@@ -1256,6 +1338,11 @@ def main(argv=None):
     parser.add_argument("--freeze", default=None)
     parser.add_argument("--generator", default=None)
     parser.add_argument("--resources", default=None)
+    parser.add_argument(
+        "--case-id",
+        default=None,
+        help="case_id to write into result.json when the harness assigns an id that differs from case.json",
+    )
     args = parser.parse_args(argv)
 
     payload = run(
@@ -1267,6 +1354,7 @@ def main(argv=None):
         freeze_to=args.freeze,
         generator=args.generator,
         resources=args.resources,
+        case_id_override=args.case_id,
     )
     dimensions = payload["result"]["dimensions"]
     summary = {

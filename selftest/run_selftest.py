@@ -20,6 +20,7 @@ Exit codes:
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -908,7 +909,11 @@ def _write_fixture_generator(work_root):
         "import json\n"
         "import pathlib\n"
         "import shutil\n"
+        "import struct\n"
+        "import time\n"
         "import xml.etree.ElementTree as ET\n"
+        "import zlib\n"
+        "\n"
         "\n"
         "def remove_one_node(src, dst):\n"
         "    tree = ET.parse(str(src))\n"
@@ -924,6 +929,15 @@ def _write_fixture_generator(work_root):
         "        if removed:\n"
         "            break\n"
         "    tree.write(str(dst), encoding='utf-8', xml_declaration=True)\n"
+        "\n"
+        "\n"
+        "def break_png_size(src, dst):\n"
+        "    data = bytearray(pathlib.Path(src).read_bytes())\n"
+        "    width, height = struct.unpack('>II', bytes(data[16:24]))\n"
+        "    data[16:24] = struct.pack('>II', max(1, width // 2), max(1, height // 2))\n"
+        "    data[29:33] = struct.pack('>I', zlib.crc32(bytes(data[12:29])) & 0xFFFFFFFF)\n"
+        "    pathlib.Path(dst).write_bytes(bytes(data))\n"
+        "\n"
         "\n"
         "def main():\n"
         "    parser = argparse.ArgumentParser()\n"
@@ -944,16 +958,32 @@ def _write_fixture_generator(work_root):
         "    state_path.write_text(json.dumps(state), encoding='utf-8')\n"
         "    expected_svg = expected_dir / (fid + '.svg')\n"
         "    expected_png = expected_dir / (fid + '.png')\n"
+        "    out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    if args.mode == 'malformed':\n"
+        "        out.write_bytes(\n"
+        "            b\"<svg xmlns='http://www.w3.org/2000/svg'><g class='panel'><rect class='node' \"\n"
+        "            + b'x' * 400\n"
+        "        )\n"
+        "        return\n"
+        "    if args.mode == 'timeout':\n"
+        "        time.sleep(6)\n"
+        "        shutil.copyfile(expected_svg, out)\n"
+        "        return\n"
         "    bad = (args.mode == 'always_bad' and fid == args.bad_fid) or (\n"
         "        args.mode == 'retry_good' and fid == args.bad_fid and count == 1\n"
         "    )\n"
-        "    out.parent.mkdir(parents=True, exist_ok=True)\n"
         "    if bad:\n"
         "        remove_one_node(expected_svg, out)\n"
         "    else:\n"
         "        shutil.copyfile(expected_svg, out)\n"
+        "    if args.mode == 'svg_only':\n"
+        "        return\n"
         "    if expected_png.exists():\n"
-        "        shutil.copyfile(expected_png, out.with_suffix('.png'))\n"
+        "        if args.mode == 'wrong_png':\n"
+        "            break_png_size(expected_png, out.with_suffix('.png'))\n"
+        "        else:\n"
+        "            shutil.copyfile(expected_png, out.with_suffix('.png'))\n"
+        "\n"
         "\n"
         "if __name__ == '__main__':\n"
         "    main()\n",
@@ -1122,6 +1152,325 @@ def run_no_tool_probe(work_root):
     }
 
 
+def run_model_gate_probe(work_root):
+    """Model-path failure modes: malformed XML, timeout, missing/wrong PNG, PNG tamper."""
+    root = (pathlib.Path(work_root) / "model_gate").resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    base_case = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    expected_root = root / "expected"
+    render_series.render(str(base_case), str(expected_root), mode="vector")
+    expected_manifest = json.loads((expected_root / "manifest.json").read_text(encoding="utf-8"))
+    expected_by_id = {item["figure_id"]: item for item in expected_manifest["figures"]}
+    case = json.loads(base_case.read_text(encoding="utf-8"))
+    bad_fid = case["figures"][0]["figure_id"]
+    script = _write_fixture_generator(root)
+    resources = root / "resources.yaml"
+    resources.write_text("image_generator: python3\nimage_model: controlled-stub\n", encoding="utf-8")
+
+    def generator(mode, tag):
+        state = root / ("%s_state.json" % tag)
+        return "python3 %s %s %s %s %s" % (
+            _posix_path(script),
+            mode,
+            _posix_path(expected_root / "figures"),
+            _posix_path(state),
+            bad_fid,
+        )
+
+    def invoke(tag, mode, env=None):
+        out_dir = root / ("%s_out" % tag)
+        previous = {}
+        for key, value in (env or {}).items():
+            previous[key] = os.environ.get(key)
+            os.environ[key] = value
+        try:
+            payload = run_case.run(
+                str(base_case),
+                out_dir,
+                mode="model",
+                resources=str(resources),
+                generator=generator(mode, tag),
+            )
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        return out_dir, payload["result"]
+
+    malformed_out, malformed = invoke("malformed", "malformed")
+    malformed_figs = malformed.get("figures") or []
+    malformed_ok = (
+        malformed.get("status") == "ok"
+        and (malformed.get("contract") or {}).get("status") == "pass"
+        and malformed.get("backend") == "vector_fallback"
+        and str(malformed.get("fallback_reason") or "").startswith("model_output_malformed")
+        and "model_output_malformed" in (malformed.get("limits") or [])
+        and (malformed.get("model_retry") or {}).get("status") == "failed_after_retry"
+        and [call.get("attempt") for call in malformed.get("model_calls") or []] == [1, 1, 2, 2]
+        and malformed.get("image_model_executed") is False
+        and malformed.get("model_tool_invoked") is True
+        and len(malformed_figs) == 2
+        and all(
+            entry.get("layout_signature") == expected_by_id[entry["figure_id"]]["layout_signature"]
+            for entry in malformed_figs
+        )
+    )
+
+    timeout_out, timeout = invoke("timeout", "timeout", env={"FIGURE_MODEL_TIMEOUT_SEC": "1"})
+    timeout_ok = (
+        timeout.get("status") == "ok"
+        and (timeout.get("contract") or {}).get("status") == "pass"
+        and timeout.get("backend") == "vector_fallback"
+        and "tool_timeout" in str(timeout.get("fallback_reason") or "")
+        and any(str(item).startswith("model_call_timeout") for item in (timeout.get("limits") or []))
+        and timeout.get("image_model_executed") is False
+        and len(timeout.get("figures") or []) == 2
+    )
+
+    svg_only_out, svg_only = invoke("svg_only", "svg_only")
+    svg_only_figs = svg_only.get("figures") or []
+    svg_only_binding = ((svg_only.get("dimensions") or {}).get("delivery_compliance") or {}).get(
+        "preview_binding"
+    ) or {}
+    svg_only_audit = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(PACKAGE_ROOT / "png_audit.py"),
+            "--out",
+            str(svg_only_out),
+            "--report",
+            str(root / "svg_only_png_audit.json"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    svg_only_ok = (
+        svg_only.get("status") == "ok"
+        and (svg_only.get("contract") or {}).get("status") == "pass"
+        and svg_only.get("backend") == "model"
+        and (svg_only.get("model_retry") or {}).get("status") == "not_needed"
+        and svg_only.get("image_model_executed") is False
+        and svg_only.get("model_tool_invoked") is True
+        and (svg_only.get("image_model") or {}).get("model") == "controlled-stub"
+        and (svg_only.get("image_model") or {}).get("execution_kind") == "controlled_stub_generator"
+        and any(str(item).startswith("png_preview_rendered_from_svg") for item in (svg_only.get("limits") or []))
+        and len(svg_only_figs) == 2
+        and all(entry.get("png_source") == "rendered_from_svg" for entry in svg_only_figs)
+        and all(
+            entry.get("layout_signature") == expected_by_id[entry["figure_id"]]["layout_signature"]
+            for entry in svg_only_figs
+        )
+        and all(
+            entry.get("text_metrics_signature") == expected_by_id[entry["figure_id"]]["text_metrics_signature"]
+            for entry in svg_only_figs
+        )
+        and all(entry.get("style_facts") == expected_by_id[entry["figure_id"]]["style_facts"] for entry in svg_only_figs)
+        and all((entry.get("asset_alignment") or {}).get("match") is True for entry in svg_only_figs)
+        and all(
+            call.get("output_sha256") == expected_by_id[call["figure_id"]]["svg_sha256"]
+            for call in svg_only.get("model_calls") or []
+        )
+        and all(row.get("match") is True for row in svg_only_binding.get("canvas_rows") or [])
+        and all(row.get("match") is True for row in svg_only_binding.get("registration_rows") or [])
+        and svg_only_audit.returncode == 0
+    )
+
+    wrong_out, wrong = invoke("wrong_png", "wrong_png")
+    wrong_delivery = (wrong.get("dimensions") or {}).get("delivery_compliance") or {}
+    wrong_failed_checks = [str(item) for item in (wrong_delivery.get("checks_failed") or [])]
+    wrong_ok = (
+        wrong.get("status") == "fail"
+        and wrong.get("backend") == "model"
+        and wrong_delivery.get("status") == "fail"
+        and "png_preview" in wrong_failed_checks
+        and "svg_png_same_canvas" in wrong_failed_checks
+        and any(
+            row.get("match") is False
+            for row in (wrong_delivery.get("preview_binding") or {}).get("canvas_rows") or []
+        )
+    )
+
+    from PIL import Image, ImageDraw
+
+    tamper_dir = root / "tamper_out"
+    shutil.rmtree(tamper_dir, ignore_errors=True)
+    shutil.copytree(svg_only_out, tamper_dir)
+    # The copied manifest/result still point at the original output directory;
+    # rewrite them so the audit reads the tampered copy.
+    for name in ("manifest.json", "result.json"):
+        copied = tamper_dir / name
+        payload_text = copied.read_text(encoding="utf-8")
+        copied.write_text(payload_text.replace(str(svg_only_out), str(tamper_dir)), encoding="utf-8")
+    tamper_png = tamper_dir / "figures" / ("%s.png" % bad_fid)
+    with Image.open(tamper_png) as handle:
+        tampered = handle.convert("RGB")
+    draw = ImageDraw.Draw(tampered)
+    draw.rectangle([tampered.size[0] - 6, 0, tampered.size[0], 6], fill=(0, 0, 0))
+    tampered.save(tamper_png, format="PNG")
+    tamper_audit = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(PACKAGE_ROOT / "png_audit.py"),
+            "--out",
+            str(tamper_dir),
+            "--report",
+            str(root / "tamper_png_audit.json"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    tamper_report = json.loads((root / "tamper_png_audit.json").read_text(encoding="utf-8"))
+    tamper_failed_checks = {}
+    for row in tamper_report.get("rows") or []:
+        if row.get("figure_id") == bad_fid:
+            tamper_failed_checks = {key: value for key, value in (row.get("checks") or {}).items() if not value}
+    tamper_ok = (
+        tamper_audit.returncode == 1
+        and tamper_report.get("status") == "fail"
+        and "result_png_sha256" in tamper_failed_checks
+        and "png_registration" in tamper_failed_checks
+    )
+
+    return {
+        "malformed": {
+            "status": malformed.get("status"),
+            "contract": (malformed.get("contract") or {}).get("status"),
+            "backend": malformed.get("backend"),
+            "fallback_reason": malformed.get("fallback_reason"),
+            "limits": malformed.get("limits"),
+            "model_retry": malformed.get("model_retry"),
+            "model_calls": len(malformed.get("model_calls") or []),
+            "image_model_executed": malformed.get("image_model_executed"),
+            "pass": malformed_ok,
+        },
+        "timeout": {
+            "status": timeout.get("status"),
+            "contract": (timeout.get("contract") or {}).get("status"),
+            "backend": timeout.get("backend"),
+            "fallback_reason": timeout.get("fallback_reason"),
+            "limits": timeout.get("limits"),
+            "image_model_executed": timeout.get("image_model_executed"),
+            "pass": timeout_ok,
+        },
+        "svg_only_model_success": {
+            "status": svg_only.get("status"),
+            "contract": (svg_only.get("contract") or {}).get("status"),
+            "backend": svg_only.get("backend"),
+            "model_retry": (svg_only.get("model_retry") or {}).get("status"),
+            "image_model": svg_only.get("image_model"),
+            "limits": svg_only.get("limits"),
+            "layout_signatures_equal_vector": [
+                entry.get("layout_signature") == expected_by_id[entry["figure_id"]]["layout_signature"]
+                for entry in svg_only_figs
+            ],
+            "preview_binding": svg_only_binding,
+            "png_audit_exit": svg_only_audit.returncode,
+            "pass": svg_only_ok,
+        },
+        "wrong_png_canvas": {
+            "status": wrong.get("status"),
+            "failures": wrong.get("failures"),
+            "delivery_status": wrong_delivery.get("status"),
+            "preview_binding": wrong_delivery.get("preview_binding"),
+            "pass": wrong_ok,
+        },
+        "png_tamper_rejected": {
+            "png_audit_exit": tamper_audit.returncode,
+            "audit_status": tamper_report.get("status"),
+            "failed_checks": tamper_failed_checks,
+            "registration": next(
+                (row.get("registration") for row in tamper_report.get("rows") or [] if row.get("figure_id") == bad_fid),
+                None,
+            ),
+            "pass": tamper_ok,
+        },
+        "status_result": "pass" if all((malformed_ok, timeout_ok, svg_only_ok, wrong_ok, tamper_ok)) else "fail",
+    }
+
+
+def run_long_label_probe(work_root):
+    """A 96-character label must re-wrap without moving the structural signature."""
+    root = (pathlib.Path(work_root) / "long_label").resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    base_path = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    base = json.loads(base_path.read_text(encoding="utf-8"))
+    long_case = json.loads(json.dumps(base, ensure_ascii=False))
+    long_case["case_id"] = "g01-long-label"
+    long_text = (
+        "Intratumoural CD8+ effector T lymphocyte with exhausted PD-1 high phenotype and clonal expansion"
+    )
+    for figure in long_case["figures"]:
+        for panel in figure.get("panels") or []:
+            for node in panel.get("nodes") or []:
+                # Every figure sharing the "cell" object gets the same long label,
+                # otherwise the cross-figure font-size consistency check (rightly)
+                # reports that the same object is drawn with two label sizes.
+                if "cell" in str(node.get("label") or "").lower():
+                    node["label"] = long_text
+    long_path = root / "long_case.json"
+    long_path.write_text(json.dumps(long_case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    frozen_dir = root / "frozen"
+    base_out = root / "base_out"
+    long_out = root / "long_out"
+    base_run = _run_cli_case(base_path, base_out, ["--freeze", str(frozen_dir)])
+    long_run = _run_cli_case(long_path, long_out, ["--frozen", str(frozen_dir)])
+    base_result = base_run["result"]
+    long_result = long_run["result"]
+    base_by_id = {entry["figure_id"]: entry for entry in base_result.get("figures") or []}
+    long_by_id = {entry["figure_id"]: entry for entry in long_result.get("figures") or []}
+    checks = {
+        entry["name"]: entry
+        for entry in (json.loads((long_out / "diff_report.json").read_text(encoding="utf-8")).get("checks") or [])
+    }
+    label_fit_ok = all(
+        checks.get("figure:%s/label_fit" % fid, {}).get("status") == "pass" for fid in ("fig_1", "fig_2")
+    )
+    structure_stable = all(
+        base_by_id[fid].get("layout_signature") == long_by_id[fid].get("layout_signature")
+        for fid in ("fig_1", "fig_2")
+    )
+    text_changed = any(
+        base_by_id[fid].get("text_metrics_signature") != long_by_id[fid].get("text_metrics_signature")
+        for fid in ("fig_1", "fig_2")
+    )
+    long_manifest = json.loads((long_out / "manifest.json").read_text(encoding="utf-8"))
+    manifest_by_id = {entry["figure_id"]: entry for entry in long_manifest.get("figures") or []}
+    wrapped_present = all(
+        bool(entry.get("wrapped_nodes")) for entry in manifest_by_id.values()
+    )
+    ok = (
+        base_run["exit_code"] == 0
+        and long_run["exit_code"] == 0
+        and long_result.get("status") == "ok"
+        and (long_result.get("contract") or {}).get("status") == "pass"
+        and long_result.get("style_reused_from_frozen") is True
+        and label_fit_ok
+        and structure_stable
+        and text_changed
+        and wrapped_present
+    )
+    return {
+        "command": long_run["command"],
+        "freeze_command": base_run["command"],
+        "status": long_result.get("status"),
+        "contract": (long_result.get("contract") or {}).get("status"),
+        "style_reused_from_frozen": long_result.get("style_reused_from_frozen"),
+        "label_fit_ok": label_fit_ok,
+        "structure_stable": structure_stable,
+        "text_metrics_changed": text_changed,
+        "wrapped_nodes": {fid: entry.get("wrapped_nodes") for fid, entry in manifest_by_id.items()},
+        "frozen_layout_checks": {
+            fid: (entry or {}).get("match")
+            for fid, entry in (long_manifest.get("frozen_layout_checks") or {}).items()
+        },
+        "status_result": "pass" if ok else "fail",
+    }
+
+
 def run_hidden_risk_probes(work_root):
     series_reuse = run_series_reuse_probe(work_root)
     figure_count = run_figure_count_probe(work_root)
@@ -1130,6 +1479,8 @@ def run_hidden_risk_probes(work_root):
     font_fallback = run_font_fallback_probe(work_root)
     model_retry = run_model_retry_probe(work_root)
     no_tool = run_no_tool_probe(work_root)
+    model_gate = run_model_gate_probe(work_root)
+    long_label = run_long_label_probe(work_root)
     probes = {
         "series_reuse": series_reuse,
         "figure_count_5": figure_count,
@@ -1138,6 +1489,8 @@ def run_hidden_risk_probes(work_root):
         "font_fallback_chain": font_fallback,
         "model_object_count_retry": model_retry,
         "no_image_tool_fallback": no_tool,
+        "model_gate_failures": model_gate,
+        "long_label_stability": long_label,
     }
     statuses = [
         series_reuse["status"],
@@ -1147,6 +1500,8 @@ def run_hidden_risk_probes(work_root):
         font_fallback["status_result"],
         model_retry["status_result"],
         no_tool["status_result"],
+        model_gate["status_result"],
+        long_label["status_result"],
     ]
     return {
         "probes": probes,

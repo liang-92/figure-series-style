@@ -83,6 +83,75 @@ def _svg_size(svg_path):
     return int(float(root.get("width") or 0)), int(float(root.get("height") or 0))
 
 
+def _svg_content_bbox(svg_path):
+    """Axis-aligned bbox of the drawn shapes in the SVG (canvas rect excluded)."""
+    import re
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.parse(str(svg_path)).getroot()
+    except Exception:
+        return None
+    xs = []
+    ys = []
+
+    def add(x0, y0, x1, y1):
+        xs.extend([float(x0), float(x1)])
+        ys.extend([float(y0), float(y1)])
+
+    def number(value, default=0.0):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
+    for element in root.iter():
+        tag = element.tag.rsplit("}", 1)[-1].lower()
+        classes = (element.get("class") or "").split()
+        if "canvas" in classes:
+            continue
+        if tag == "rect":
+            x, y = number(element.get("x")), number(element.get("y"))
+            w, h = number(element.get("width")), number(element.get("height"))
+            if w > 0 and h > 0:
+                add(x, y, x + w, y + h)
+        elif tag == "circle":
+            cx, cy, radius = number(element.get("cx")), number(element.get("cy")), number(element.get("r"))
+            if radius > 0:
+                add(cx - radius, cy - radius, cx + radius, cy + radius)
+        elif tag == "line":
+            add(
+                number(element.get("x1")),
+                number(element.get("y1")),
+                number(element.get("x2")),
+                number(element.get("y2")),
+            )
+        elif tag in ("polygon", "polyline"):
+            points = [float(item) for item in re.findall(r"-?\d+(?:\.\d+)?", element.get("points") or "")]
+            for index in range(0, len(points) - 1, 2):
+                xs.append(points[index])
+                ys.append(points[index + 1])
+    if not xs or not ys:
+        return None
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _registration(svg_box, ink_box, width, height):
+    """Compare the SVG shape bbox with the ink bbox measured on the PNG."""
+    if not svg_box or not ink_box:
+        return False, {"reason": "bbox_unavailable", "svg_content_bbox": svg_box, "ink_bbox": ink_box}
+    ink_x, ink_y, ink_w, ink_h = ink_box
+    measured = [ink_x, ink_y, ink_x + ink_w - 1, ink_y + ink_h - 1]
+    tolerance = max(8, int(round(0.01 * min(width, height))))
+    deltas = [round(abs(float(a) - float(b)), 2) for a, b in zip(svg_box, measured)]
+    return max(deltas) <= tolerance, {
+        "svg_content_bbox": [round(float(value), 2) for value in svg_box],
+        "png_ink_bbox": measured,
+        "max_edge_delta_px": max(deltas),
+        "tolerance_px": tolerance,
+    }
+
+
 def audit(out_dir, report_path=None):
     from PIL import Image
 
@@ -120,10 +189,15 @@ def audit(out_dir, report_path=None):
             }
         )
         row.update(_ink_bbox(image))
+        registered, registration_detail = _registration(
+            _svg_content_bbox(entry["svg"]), row.get("bbox"), image.size[0], image.size[1]
+        )
+        row["registration"] = registration_detail
         checks = {
             "ihdr_matches_pillow": [header.get("width"), header.get("height")] == list(image.size),
             "svg_size_matches_png": [svg_width, svg_height] == list(image.size),
             "ink_present": row["ink_pixels"] > 0,
+            "png_registration": registered,
             "result_lists_both_paths": bool(row["result_svg"]) and bool(row["result_png"]),
             "result_png_sha256": row["png_sha256_matches_result"],
         }
