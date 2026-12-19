@@ -30,7 +30,7 @@ description: 把一组科研系列示意图冻结成可复用的对象清单、�
 5. 需要新插画时先 `render_series.py ... --mode model`；`lib/capabilities.py` 探测 `resources.yaml`，有工具才走模型并过同一套检查（对象/节点/箭头计数不符只重生成一次，仍不符回退矢量并写 `object_count_mismatch_after_retry`）；无工具写 `backend=vector_fallback`、`fallback_reason` 与 `degradation_path=svg_text_layer_composition`。模型产物不得再用矢量图覆盖，除非明确降级并留痕；模型 SVG 同样产出 `layout_signature`（同探针读取），无 PNG 时按同一画布栅格化预览。
 6. 生成后 `python style_check.py --case /input/case.json --out /app/output`：单图合规 + `series/*`（同对象类跨图 fill/stroke-width/font-family/font-size 相等）+ `ids/*`（case/asset_map/SVG `data-*` 三向对齐）。`run_case.py` 另写 `style_params.json`（样式值与来源）、`consistency_report.json`（逐图逐项 expected/actual/status/delta）、`data_mapping.json`（列、单位、样本数、节点到通道）。任一硬项失败即失败；数据契约异常只记 `anomalies` 并降级。
 7. 增量/替换图：先 `--freeze /app/work/frozen`，再对新增或替换图 `--frozen /app/work/frozen`；复用冻结 `style.json` 与 `asset_map.json`，偏离冻结值抛 `SpecError`，新增对象标 `new: true`；`manifest.frozen_layout_checks` 逐图核对布局签名（结构几何）。
-8. `run_case.py` 自动写 `result.json`，再用 `python contract_guard.py --case /input/case.json --result /app/output/result.json` 验契约；非零退出先修字段。外部编排器若给同一份 case 文件另派 `case_id`（如探针复用主案例输入），用 `--case-id <id>`、同目录 `case_id.txt` 或 `FIGURE_SERIES_CASE_ID` 传入，`case_id_provenance` 记录来源与原始 `input_case_id`。
+8. `run_case.py` 自动写 `result.json`，再用 `python contract_guard.py --case /input/case.json --result /app/output/result.json` 验契约；非零退出先修字段。外部编排器若给同一份 case 文件另派 `case_id`（如探针复用主案例输入），用 `--case-id <id>`、同目录 `case_id.txt` 或 `FIGURE_SERIES_CASE_ID` 传入，`case_id_provenance` 记录来源与原始 `input_case_id`；外部清单须按 `USAGE.md` 包装传 `--case-id`/`case_id.txt`，否则契约报 `CASE_ID_MISMATCH`。
 
 ## 输出
 
@@ -42,12 +42,12 @@ description: 把一组科研系列示意图冻结成可复用的对象清单、�
 
 ## 失败与降级
 
-细则见 `USAGE.md`「失败与降级细则」。要点：样式缺项按默认补齐留痕；图数/素材按 case 读取，禁止写死；批量异常只记 `anomalies`；对象数不符重生成一次后回退矢量写 `object_count_mismatch_after_retry`；模型畸形输出/超时/无工具回退矢量并写 `fallback_reason` 与 `limits`（`model_output_malformed`、`model_call_timeout`）；字体缺失逐级回退，无字体文件才用 `table:builtin`；长标签按槽位宽度换行，不得把节点挤出面板或画布。
+细则见 `USAGE.md`「失败与降级细则」。要点：样式缺项按默认补齐留痕；图数/素材按 case 读取，禁止写死；批量异常只记 `anomalies`；对象数不符重生成一次后回退矢量写 `object_count_mismatch_after_retry`；模型畸形/超时/无工具回退矢量并写 `fallback_reason`、`limits`（`model_output_malformed`、`model_call_timeout`）；字体缺失逐级回退，无字体文件才用 `table:builtin`；长标签按槽位换行，不得挤出面板或画布。
 
 ## 自查
 
-1. `python selftest/run_selftest.py`：3 个 mock 各 3 轮，`deterministic=true`、`status=pass`，负例按预期报错，缺图/列/单位异常记 anomaly 且顶层 `status=ok`、可用图不减；`hidden_risk_probes` 9 项全过（新增图、替换图、5 图、动态 id、默认值依据、字体回退、模型重试/无工具降级、模型畸形/超时/缺 PNG/错画布/PNG 篡改、长标签稳定）。
-2. `python baseline_compare.py --case ...`（可加 `--frozen <dir>`）：naive 整图重画对照，结构、文字、样式三项都要有差值；`--report` 省略时写到包外临时目录（包内不建 `reports/`，运行不污染包目录）。
+1. `python selftest/run_selftest.py`：3 个 mock 各 3 轮，`deterministic=true`、`status=pass`，负例按预期报错，数据异常只记 anomaly 且 `status=ok`、可用图不减；`hidden_risk_probes` 9 项全过（新增/替换图、5 图、动态 id、默认值、字体回退、模型重试/降级、畸形/超时/缺 PNG/错画布/篡改、长标签）。
+2. `python baseline_compare.py --case ...`（`--frozen` 可选）：naive 整图重画对照（non-agent 脚本基线，非真实 Agent 增益）；包根 `gain_report.json` 见 `USAGE.md`；`--report` 省略写包外。
 3. `python compliance_check.py --package .`：文件数、单文件体积、总体积、二进制、符号链接、凭证、frontmatter 八项全过。
 4. `selftest/run_mutation_tests.py` 四类篡改全被捕获；`run_font_metrics.py` 与 `png_audit.py --out <dir>` 核对字宽与 PNG 可独立打开。
 5. 不得用“看起来一致”作为通过理由；`LIMITS.md` 不免除检查失败。

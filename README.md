@@ -20,7 +20,7 @@ figure-series-style/
 ├── style_check.py                # 结构 + 样式逐项比对
 ├── contract_guard.py             # result.json 契约校验
 ├── compliance_check.py           # 六项包合规扫描
-├── baseline_compare.py           # naive 对照，出 gain_report.json
+├── baseline_compare.py           # naive 对照，出 gain_report.json（包根随附冻结版）
 ├── lib/                          # textmetrics / spec / layout_engine / svg_writer / png_writer
 │                                  # svg_probe / model_adapter
 ├── assets/symbols.json           # 24×24 归一化符号库（矢量与预览共用）
@@ -31,6 +31,21 @@ figure-series-style/
 ├── selftest/                     # 正例、负例、变异、字体度量与 reports/
 ```
 
+
+## 第十一轮新增（v0.9.0）
+
+- 包根随附 `gain_report.json`（`baseline_compare.py` 输出，可逐字节重生成，命令见 `USAGE.md`）；
+  报告明确是 **non-agent 脚本基线**：`evaluation_mode=non_agent_scripted_baseline`、
+  `agent_arms_executed=false`、`usage_gain_is_agent_gain=false`，不冒充真实 Agent 增益或模型评测。
+  包内文件数保持 50（移除未被引用的静态样例 `selftest/reports/global_style_report.json`）。
+- `png_audit.py` 支持把 `/app/output/...` 绝对路径回退到 `--out` 相对路径：把 `output/` 复制到任意
+  目录直接 `python png_audit.py --out <副本>` 即可；删除或篡改 PNG 时返回非零，并在 `failures`/`errors`
+  写出失败资产（`figure_id`、`asset`、`resolved_path`、`reason`、`failed_checks`），不抛裸 Traceback。
+- 外部 `case_id` 标准调用包装写入 `USAGE.md`「外部 `case_id` 覆盖」与 `SKILL.md` 步骤 8：外部清单 id
+  与夹具内嵌 id 不同时必须 `--case-id`/`case_id.txt` 传入；未传时 `contract_guard.py --case-id`
+  如实报 `CASE_ID_MISMATCH`。
+- 文档不再把包外历史输出路径当作当前证据；`defect_log.md` 中此类路径统一标注为历史外部运行。
+- `compliance_check.py` 的 SKILL.md 字节上限改为 7500。
 
 ## 第十轮新增（v0.8.6）
 
@@ -122,6 +137,10 @@ python style_check.py --case /input/case.json --out /app/output
 python contract_guard.py --case /input/case.json --result /app/output/result.json
 ```
 
+外部编排器若给夹具另派了清单 `case_id`（与 `case.json` 内嵌 id 不同），必须按 `USAGE.md`
+「外部 `case_id` 覆盖」的标准调用包装传 `--case-id <清单 id>`（或放 `case_id.txt`），并给
+`contract_guard.py` 传同一个 `--case-id`；不传时契约会如实报 `CASE_ID_MISMATCH`。
+
 ## 已验证的事实（可复现）
 
 - 3 个 mock 案例各跑 3 次，`deterministic: true`，9 次运行全部通过，报告在包外临时目录。
@@ -135,7 +154,9 @@ python contract_guard.py --case /input/case.json --result /app/output/result.jso
 - 正常批次实测：3 个 mock 各 3 轮、3 组示例、正常 manifest 批次全部 `status=ok`、`anomalies=[]`。
 - 检查项数：2 图 26 项、4 图 52 项、长标签 13 项，全 pass。
 - naive 对照：结构保真度 1.0 vs 0.8333、文字准确率 1.0 vs 0.4944、样式一致性 1.0 vs 0.4444。
-- 包合规：文件数、单文件体积、总体积、二进制、符号链接、凭证、frontmatter 六项全过。
+- 包合规：文件数、单文件体积、总体积、二进制、符号链接、凭证、frontmatter 七项全过（`compliance_check.py` 报告列八项检查）。
+- `png_audit.py`：把任意输出目录复制到本地后不改写 JSON 直接 `--out <副本>` 为 `pass`（manifest 的 `/app/output/...` 自动回退到 `--out`）；删除 PNG → 非零退出且 `failures[].reason=preview_missing`；破坏字节流 → `png_decode_error`；换图/改像素 → `check_failed` 且 `failed_checks` 列出失败项。
+- 包根 `gain_report.json`：non-agent 脚本基线（skill 1.0/1.0/1.0 vs naive 0.8333/0.7778/0.2222），由 `baseline_compare.py` 复现，重生成逐字节一致。
 
 ## 不做什么
 

@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## v0.9.0
+
+第四轮返修（在只读 v0.8.9 冻结包上复制升版，包内文件数保持 50）：
+
+- 包根新增 `gain_report.json`（替换了未在文档引用的静态样例 `selftest/reports/global_style_report.json`）：
+  由 `baseline_compare.py` 对 `examples/example_series_3fig.json` + 冻结快照生成，命令见 USAGE，可逐字节
+  复现；报告显式写 `evaluation_mode=non_agent_scripted_baseline`、`agent_arms_executed=false`、
+  `usage_gain_is_agent_gain=false` 与 `honesty_note`，`frozen_source` 只记快照样式摘要 `frozen_style_digest:<digest>`（与目录位置无关，不含任何路径）。
+  `--report` 省略时仍写包外临时目录，包内不建 `reports/`。
+- `png_audit.py`：`manifest.json`/`result.json` 里的 `/app/output/...` 绝对路径在本机不存在时自动回退到
+  `--out` 下的相对路径（复制输出目录即可直接审计，无需改写 JSON）；PNG 缺失、解码失败、结果哈希不符、
+  配准失败统一写入结构化 `failures`/`errors`（含 `figure_id`、`asset`、`resolved_path`、`reason`、
+  `failed_checks`），非零退出，不再抛裸 Traceback。
+- 标准外部调用包装写入 `USAGE.md`/`README.md`/`SKILL.md`：复扫或评测编排器若给夹具另派清单 `case_id`，
+  必须 `--case-id <清单 id>` 或放 `case_id.txt`，`contract_guard.py` 同步传 `--case-id`；不传时仍诚实
+  输出 `CASE_ID_MISMATCH`，包内不猜外部 id。
+- 文档清理：`SUBMISSION.md` 当前证据不再引用包外历史输出路径（Alpha 机械规则与输出契约回显改为
+  包内 `run_case.py` 可复现命令；模型分支改为 `selftest` 受控 stub 结果，历史外部运行明确标注）；
+  `LIMITS.md`、`USAGE.md`、`README.md` 同步；`defect_log.md` 表头说明其中的历史外部输出路径均为历史
+  运行记录、不充当包内验收依据，D5/D55 的旧报告路径表述已更新。
+- `compliance_check.py` 的 SKILL.md 上限从 8 KB 收紧到 7500 字节，与验收口径一致。
+- 真实图像模型仍不可用：主案例保持 `backend=vector_fallback`、`image_model_executed=false`、
+  `model_tool_invoked=false`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null`。
+
 ## v0.8.9
 
 第三轮返修（在只读 v0.8.8 冻结包上复制升版）：

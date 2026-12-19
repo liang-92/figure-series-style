@@ -8,12 +8,19 @@ table, labels re-written from scratch, one palette pick per figure.  Both arms
 are rendered to real files and measured with the same probe, so the numbers in
 gain_report.json come from artefacts, not from opinion.
 
+The report is a NON-AGENT script baseline: both arms are scripts run inside this
+package (skill = frozen-style render path, naive = scripted re-draw simulation).
+No real Agent arm and no image model are executed, so the deltas are script-vs-
+script baseline differences, not real Agent usage gain and not a model score.
+
 Usage:
     python baseline_compare.py --case case.json --workdir tmp/baseline [--report /tmp/gain_report.json]
 
-Without --report the gain report goes to a fresh temporary directory outside the
-package (never into the package tree), so running the comparison cannot add a
-file to the submitted package.
+The package root ships a frozen `gain_report.json` generated from
+`examples/example_series_3fig.json` with a frozen snapshot; USAGE.md gives the
+byte-reproducible command.  Without --report the report still goes to a fresh
+temporary directory outside the package, so an ad-hoc run cannot add a file to
+the package tree.
 
 Exit codes:
     0  report written
@@ -190,6 +197,10 @@ def compare(case_paths, workdir, report_path=None, frozen=None):
     per_case = []
     for index, case_path in enumerate(case_paths):
         per_case.append(_compare_one(case_path, workdir / ("case_%02d" % index), frozen=frozen))
+    frozen_label = None
+    if frozen:
+        frozen_style = spec.load_frozen_snapshot(frozen)["style"]
+        frozen_label = "frozen_style_digest:" + svg_writer.style_digest(frozen_style)
 
     aggregate = {"skill": {}, "naive": {}, "gain": {}}
     for arm in ("skill", "naive", "gain"):
@@ -199,7 +210,19 @@ def compare(case_paths, workdir, report_path=None, frozen=None):
 
     report = {
         "cases": [entry["case_id"] for entry in per_case],
-        "frozen_source": str(frozen) if frozen else None,
+        "evaluation_mode": "non_agent_scripted_baseline",
+        "agent_arms_executed": False,
+        "usage_gain_is_agent_gain": False,
+        "honesty_note": (
+            "Both arms are scripts shipped in this package: skill = frozen-style render path, "
+            "naive = scripted re-draw simulation. No real Agent arm and no image model were "
+            "executed. The gain values are script-vs-script baseline deltas; they are not real "
+            "Agent usage gain, not model quality evidence and not a platform score."
+        ),
+        # Portable label only (never a path, not even a directory name): a digest
+        # of the frozen style keeps the shipped report reproducible from any
+        # snapshot location and across machines.
+        "frozen_source": frozen_label,
         "simulation_note": (
             "naive arm = same renderer fed the inputs of a from-scratch re-draw "
             "(no frozen style, sequential arrows, labels re-written and truncated). "
@@ -284,6 +307,7 @@ def main(argv=None):
         json.dumps(
             {
                 "cases": report["cases"],
+                "evaluation_mode": report["evaluation_mode"],
                 "aggregate": report["aggregate"],
                 "report": report["report_path"],
             },

@@ -6,7 +6,7 @@
 
 `lib/model_adapter.py` 只在运行时 `resources.yaml` 声明了可执行生图工具时才会调用；`lib/capabilities.py` 负责探测 `/app/environment/resources.yaml`、`/input/.../resources.yaml` 与包内 `environment/resources.yaml` 三处。本机没有生图工具，模型分支用 `selftest/fixture_generator.py` 顶替，验证的是四件事：命令是否真的被调用、返回码是否被读、产物是否过同一套检查、门禁失败是否回落且写 `fallback_reason`。
 
-没有验证的是：真实生图模型能否产出满足 `data-*` 结构约定的 SVG/位图。fixture 产出的"平图"被 19 项检查拦下并回落，说明门禁会拒绝不合格产物；这不等于真实模型一定能过。`runtime_out/model_echo` 的 `backend=model` 只证明管线可达，不证明画面质量。
+没有验证的是：真实生图模型能否产出满足 `data-*` 结构约定的 SVG/位图。fixture 产出的"平图"被 19 项检查拦下并回落，说明门禁会拒绝不合格产物；这不等于真实模型一定能过。受控 stub 夹具（`selftest` 的 `model_gate_failures.svg_only_model_success`）的 `backend=model` 只证明管线可达，不证明画面质量。
 
 ## 2. 矢量路径只产出示意图形
 
@@ -49,7 +49,7 @@ SVG 的 `width`/`height`、`result.json` 的 `svg`/`png` 双路径与 `png_sha25
 
 ## 7. naive 基线的性质
 
-`gain_report.json` 的 naive 臂是受控模拟：同一个渲染器，喂入"整图重画"式的输入（样式按图轮换、箭头退化为顺序链、长标签截断）。它衡量冻结流程相对于无约束流程的差距，不是对某个模型能力的评测。报告里 `simulation_note` 已写明，不得引用为外部模型分数。
+`gain_report.json` 的 naive 臂是受控模拟：同一个渲染器，喂入"整图重画"式的输入（样式按图轮换、箭头退化为顺序链、长标签截断）。它衡量冻结流程相对于无约束流程的差距，不是对某个模型能力的评测。报告里 `simulation_note` 已写明，不得引用为外部模型分数。v0.9.0 起报告顶层固定写 `evaluation_mode="non_agent_scripted_baseline"`、`agent_arms_executed=false`、`usage_gain_is_agent_gain=false` 与 `honesty_note`：未执行真实 Agent 臂，`gain` 是脚本对脚本的基线差值，不得写成真实 Agent 增益。
 
 ## 8. 不处理的结构变更
 
@@ -132,3 +132,17 @@ id→`panel_id`/`lane`/槽位中心、箭头 from/to/relation 与 stroke_width�
 - 预览配准容差为 max(8 px, 画布短边 1%)，只证明 PNG 与 SVG 同一画布且墨迹范围一致，不证明
   逐像素一致；真实模型自带的 PNG 预览若与 SVG 几何差异过大，会在 `svg_png_content_registration`
   判 fail。
+## 17. v0.9.0 外部验收边界
+
+- 包根 `gain_report.json` 是随包冻结报告，口径为 non-agent 脚本基线（skill 臂=冻结样式渲染脚本，
+  naive 臂=脚本化整图重画模拟）；没有真实 Agent 臂，不声称真实 Agent 增益，也不含平台分。
+- `SUBMISSION.md`、`USAGE.md`、`README.md`、`LIMITS.md` 的当前证据不再引用包外历史输出路径；
+  `defect_log.md` 是历史记录，其中出现的包外输出路径均为历史外部运行、未随包、不充当包内验收依据。
+- 外部 `case_id` 仍只能由编排器传入（`--case-id` / `case_id.txt` / 环境变量）；不传时
+  `contract_guard.py --case-id <清单 id>` 会如实报 `CASE_ID_MISMATCH`，包内不猜外部 id。
+  `c601_no_tool`、`c601_mismatch_retry`、`c6011-p4-frozen-add` 三个夹具的 0 issue 结果依赖外部传参。
+- `png_audit.py` 的路径回退只识别 `/app/output/...` 形式的平台路径与相对路径；其它绝对路径若本机
+  不存在则报 `preview_missing`。它仍不做 OCR 或逐像素视觉比对。
+- 真实图像模型/托管生图工具仍不可用：`image_model_executed=false`、`model_tool_invoked=false`、
+  `backend=vector_fallback`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null`；
+  受控 stub 结果（`model_gate_failures`）只验证控制流与门禁，不冒充模型质量通过。

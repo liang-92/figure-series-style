@@ -110,7 +110,7 @@ python compliance_check.py --package . [--report /tmp/compliance_report.json]
 ```
 
 六项：文件数 ≤50、单文件 ≤500KB、总计 ≤2MB、无二进制/base64、无符号链接、无凭证；
-另检查 `SKILL.md` frontmatter 只有 name 与 description 且 ≤8KB。
+另检查 `SKILL.md` frontmatter 只有 name 与 description 且 ≤7500 字节。
 
 ## baseline_compare.py
 
@@ -123,6 +123,20 @@ python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--
 退化为顺序链、长标签截断到 12 字符 + 省略号）。输出结构保真度、文字准确率、样式一致性三项指标的
 每案例值与聚合值，报告保留两组真实产物目录（`skill/` 与 `naive/`）。`--report` 省略时写到包外临时目录
 （`tempfile.mkdtemp(prefix="figure-series-style_gain_")`），包内不建 `reports/`，运行不污染包目录。
+
+v0.9.0 起包根随附冻结的 `gain_report.json`（案例 `g01-example-3fig`，冻结快照复用；skill 1.0/1.0/1.0，
+naive 0.8333/0.7778/0.2222）。在包根目录执行以下两条命令即可逐字节复现（覆盖包根同名文件，内容不变）：
+
+```bash
+python run_case.py --case examples/example_series_3fig.json --out /tmp/g01_gain_frozen --freeze /tmp/g01_gain_frozen
+python baseline_compare.py --case examples/example_series_3fig.json --workdir /tmp/g01_gain_work \
+  --frozen /tmp/g01_gain_frozen --report gain_report.json
+```
+
+报告顶层固定写 `evaluation_mode="non_agent_scripted_baseline"`、`agent_arms_executed=false`、
+`usage_gain_is_agent_gain=false` 与 `honesty_note`：两臂都是包内脚本（skill=冻结样式渲染路径，
+naive=脚本化整图重画模拟），未执行真实 Agent 臂与图像模型；差值不是真实 Agent 增益、不是模型质量
+证据、不是平台分。`frozen_source` 只记 `frozen_style_digest:<样式摘要>`（由快照样式计算，与快照目录名/位置无关，不写任何路径）。
 
 ## 示例案例（examples/）
 
@@ -165,17 +179,34 @@ python style_check.py --case selftest/cases/series_add_4th.json --out /app/outpu
 manifest 会写 `style_reused_from_frozen`、`frozen_source`、`frozen_snapshot_sha256`；新增对象须在
 `assets[]` 标 `"new": true`，已登记对象的 `symbol` 一旦变化即 `SpecError`。
 
-### 外部 `case_id` 覆盖（v0.8.9）
+### 外部 `case_id` 覆盖（v0.8.9；v0.9.0 标准外部调用包装）
 
 ```bash
 python run_case.py --case /input/case.json --out /app/output --case-id <外部清单的 case_id>
 # 或把一行 case_id 写进 case.json 同目录的 case_id.txt；或设 FIGURE_SERIES_CASE_ID / CASE_ID
+python contract_guard.py --case /input/case.json --result /app/output/result.json --case-id <外部清单的 case_id>
 ```
 
 优先级：`--case-id` > `case_id.txt` > 环境变量 > `case.json` 内嵌值。`result.case_id_provenance`
 记录 `source`、`input_case_id`、`overridden`；`contract_guard.py` 同步接受 `--case-id`。
 输入文件原样挂载且内嵌 id 与外部清单不一致时（例如探针复用主案例的 case.json），只有由编排器
-传入显式 id 才能对齐清单；包内不会按目录名或内容猜测外部 id。
+传入显式 id 才能对齐清单；包内不会按目录名或内容猜测外部 id；不传时 `contract_guard.py --case-id
+<清单 id>` 仍如实报 `CASE_ID_MISMATCH`（诚实警告）。
+
+**标准外部调用包装（复扫 / 验证脚本必须走这一条，不要裸调 `run_case.py`）**：
+
+```bash
+# 从外部清单（shared_cases_manifest.json 或等价清单）取出当前夹具在清单里的 case_id
+CASE_ID="$(python3 -c 'import json,sys; print([c["case_id"] for c in json.load(open(sys.argv[1]))["cases"] if c["case_id"]==sys.argv[2]][0])' /path/to/manifest.json "$ENTRY_ID")"
+python3 run_case.py --case /input/case.json --out /app/output --case-id "$CASE_ID"
+python3 contract_guard.py --case /input/case.json --result /app/output/result.json --case-id "$CASE_ID"
+```
+
+没有清单可读时，把清单里的 `case_id` 写成一行放进 `/input/case_id.txt`，再按原命令运行即可
+（`case_id_provenance.source="sidecar:case_id.txt"`）。多步探针（如 `c601_mismatch_retry`）对每个调用
+`run_case.py` 的步骤加 `--case-id`，或在 `/input/case_id.txt` 放一行。验收自查：`result.case_id` 等于
+清单 id、`case_id_provenance.source` 为 `cli:--case-id` 或 `sidecar:case_id.txt`、以清单 id 调
+`contract_guard.py --case-id` 与 `strict_contract` 均为 0 issues。
 
 ### 失败与降级细则
 
@@ -214,11 +245,26 @@ python render_series.py --case case.json --out /app/output --mode model \
 `generator` 命令串里的路径必须用正斜杠（PowerShell 会吞反斜杠）。没有生图工具时 `backend=vector_fallback`，
 `fallback_reason=no_image_tool:<原因>`；模型产物检查失败时 `fallback_reason=model_output_failed_checks:<n>`。
 
+### png_audit.py：路径回退与结构化失败（v0.9.0）
+
+`manifest.json` 里 `figures[].svg/png` 是平台路径（`/app/output/figures/fig_1.png`），`result.json` 里是
+相对路径（`figures/fig_1.png`）。只要给了 `--out`，`png_audit.py` 就把 `/app/output/...` 路径重定位到 `--out`
+下（优先于本机残留的 `/app/output`，避免审到别的运行输出）：`/app/output/figures/x.png` → `<out>/figures/x.png`（再退 `<out>/figures/<basename>`）。因此把任意
+一次输出目录整体复制到本地任意路径后，直接运行即可，无需改写 JSON：
+
+```bash
+python png_audit.py --out /path/to/copied_output --report /tmp/png_audit.json
+```
+
+删除或篡改 PNG 时退出码为 1，报告含结构化 `failures[]`（`figure_id`、`asset`、`resolved_path`、
+`reason=preview_missing|png_decode_error|check_failed`、`failed_checks`）与 `errors[]`；
+`summary.failed_assets` 列出失败资产。manifest/result 不可读时同样写结构化报告并退出 1，不抛裸 Traceback。
+
 ### 自测
 
 ```bash
 python selftest/run_mutation_tests.py
 python selftest/run_font_metrics.py
-python png_audit.py --out runtime_out/a_mock_2fig
+python png_audit.py --out <包外输出目录>
 ```
 

@@ -1,0 +1,194 @@
+{
+  "agent_arms_executed": false,
+  "aggregate": {
+    "gain": {
+      "structure_fidelity": 0.1667,
+      "style_consistency": 0.7778,
+      "text_accuracy": 0.2222
+    },
+    "naive": {
+      "structure_fidelity": 0.8333,
+      "style_consistency": 0.2222,
+      "text_accuracy": 0.7778
+    },
+    "skill": {
+      "structure_fidelity": 1.0,
+      "style_consistency": 1.0,
+      "text_accuracy": 1.0
+    }
+  },
+  "cases": [
+    "g01-example-3fig"
+  ],
+  "evaluation_mode": "non_agent_scripted_baseline",
+  "frozen_source": "frozen_style_digest:e7112db0c76852d9",
+  "honesty_note": "Both arms are scripts shipped in this package: skill = frozen-style render path, naive = scripted re-draw simulation. No real Agent arm and no image model were executed. The gain values are script-vs-script baseline deltas; they are not real Agent usage gain, not model quality evidence and not a platform score.",
+  "per_case": [
+    {
+      "case_id": "g01-example-3fig",
+      "gain": {
+        "structure_fidelity": 0.1667,
+        "style_consistency": 0.7778,
+        "text_accuracy": 0.2222
+      },
+      "naive": {
+        "structure_fidelity": 0.8333,
+        "style_consistency": 0.2222,
+        "text_accuracy": 0.7778
+      },
+      "observations": {
+        "naive": [
+          {
+            "figure_id": "fig_1",
+            "font_families": [
+              "Arial"
+            ],
+            "labels_exact": 2,
+            "labels_expected": 2,
+            "off_palette_colors": [
+              "#1F5C8B",
+              "#D9822B",
+              "#F1F6FA"
+            ],
+            "stroke_widths": [
+              1.0,
+              1.5
+            ],
+            "structure_fields": {
+              "canvas_size": true,
+              "node_count": true,
+              "object_counts": true,
+              "orientation": true,
+              "panel_order": true,
+              "relations": false
+            }
+          },
+          {
+            "figure_id": "fig_2",
+            "font_families": [
+              "'Times New Roman'"
+            ],
+            "labels_exact": 3,
+            "labels_expected": 3,
+            "off_palette_colors": [],
+            "stroke_widths": [
+              1.0,
+              1.5,
+              2.5
+            ],
+            "structure_fields": {
+              "canvas_size": true,
+              "node_count": true,
+              "object_counts": true,
+              "orientation": true,
+              "panel_order": true,
+              "relations": false
+            }
+          },
+          {
+            "figure_id": "fig_3",
+            "font_families": [
+              "'Microsoft YaHei'"
+            ],
+            "labels_exact": 1,
+            "labels_expected": 3,
+            "off_palette_colors": [
+              "#111111",
+              "#3A3A3A",
+              "#C9C9C9",
+              "#F2F2F2",
+              "#FBFBFB"
+            ],
+            "stroke_widths": [
+              0.75,
+              1.0,
+              2.0
+            ],
+            "structure_fields": {
+              "canvas_size": true,
+              "node_count": true,
+              "object_counts": true,
+              "orientation": true,
+              "panel_order": true,
+              "relations": false
+            }
+          }
+        ],
+        "skill": [
+          {
+            "figure_id": "fig_1",
+            "font_families": [
+              "'Noto Sans CJK SC', 'Microsoft YaHei', Arial, sans-serif"
+            ],
+            "labels_exact": 2,
+            "labels_expected": 2,
+            "off_palette_colors": [],
+            "stroke_widths": [
+              1.0,
+              1.5
+            ],
+            "structure_fields": {
+              "canvas_size": true,
+              "node_count": true,
+              "object_counts": true,
+              "orientation": true,
+              "panel_order": true,
+              "relations": true
+            }
+          },
+          {
+            "figure_id": "fig_2",
+            "font_families": [
+              "'Noto Sans CJK SC', 'Microsoft YaHei', Arial, sans-serif"
+            ],
+            "labels_exact": 3,
+            "labels_expected": 3,
+            "off_palette_colors": [],
+            "stroke_widths": [
+              1.0,
+              1.5
+            ],
+            "structure_fields": {
+              "canvas_size": true,
+              "node_count": true,
+              "object_counts": true,
+              "orientation": true,
+              "panel_order": true,
+              "relations": true
+            }
+          },
+          {
+            "figure_id": "fig_3",
+            "font_families": [
+              "'Noto Sans CJK SC', 'Microsoft YaHei', Arial, sans-serif"
+            ],
+            "labels_exact": 3,
+            "labels_expected": 3,
+            "off_palette_colors": [],
+            "stroke_widths": [
+              1.0,
+              1.5
+            ],
+            "structure_fields": {
+              "canvas_size": true,
+              "node_count": true,
+              "object_counts": true,
+              "orientation": true,
+              "panel_order": true,
+              "relations": true
+            }
+          }
+        ]
+      },
+      "skill": {
+        "structure_fidelity": 1.0,
+        "style_consistency": 1.0,
+        "text_accuracy": 1.0
+      },
+      "skill_style_digest": "e7112db0c76852d9",
+      "skill_style_reused_from_frozen": true
+    }
+  ],
+  "simulation_note": "naive arm = same renderer fed the inputs of a from-scratch re-draw (no frozen style, sequential arrows, labels re-written and truncated). Both arms are measured from written SVG files by the same probe; the numbers describe this controlled simulation, not any specific model. text_accuracy compares whitespace-insensitively because wrapping inserts line breaks that the source text does not contain.",
+  "usage_gain_is_agent_gain": false
+}
