@@ -28,6 +28,7 @@ Exit codes:
 """
 
 import argparse
+import hashlib
 import json
 import pathlib
 import tempfile
@@ -35,6 +36,47 @@ import shutil
 import sys
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent
+
+
+PACKAGE_VERSION = "v0.9.1"
+GAIN_REPORT_NAME = "gain_report.json"
+PACKAGE_CONTENT_ALGORITHM = "sha256_manifest_lines_v1"
+
+
+def package_binding(root=None):
+    """Bind this report to the package version, SKILL.md and all other package files.
+
+    The zip archive hash cannot live inside the package (it would be a
+    self-reference); the release SHA256SUMS.txt records the zip hash next to
+    this report's hash and baseline_compare.py hash for mutual verification.
+    """
+    root = pathlib.Path(root or PACKAGE_ROOT).resolve()
+    skill_bytes = (root / "SKILL.md").read_bytes()
+    entries = []
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        rel = path.relative_to(root).as_posix()
+        if rel == GAIN_REPORT_NAME or "__pycache__" in path.parts or path.suffix == ".pyc":
+            continue
+        entries.append((rel, hashlib.sha256(path.read_bytes()).hexdigest()))
+    entries.sort(key=lambda item: item[0])
+    manifest_text = "".join("%s  %s\n" % (digest, rel) for rel, digest in entries)
+    return {
+        "package_version": PACKAGE_VERSION,
+        "skill_sha256": hashlib.sha256(skill_bytes).hexdigest(),
+        "package_content_sha256": hashlib.sha256(manifest_text.encode("utf-8")).hexdigest(),
+        "package_content_manifest": {
+            "algorithm": PACKAGE_CONTENT_ALGORITHM,
+            "definition": (
+                "SHA-256 over the UTF-8 bytes of sorted lines "
+                "'<file_sha256>  <posix_relative_path>\\n' covering every regular "
+                "file under package root except gain_report.json (transient "
+                "__pycache__/ and *.pyc are ignored)"
+            ),
+            "file_count": len(entries),
+            "excluded": ["gain_report.json"],
+            "ignored_transient": ["__pycache__/", "*.pyc"],
+        },
+    }
 sys.path.insert(0, str(PACKAGE_ROOT))
 
 from lib import layout_engine, spec, svg_probe, svg_writer, textmetrics  # noqa: E402
@@ -208,11 +250,25 @@ def compare(case_paths, workdir, report_path=None, frozen=None):
             values = [entry[arm][metric] for entry in per_case]
             aggregate[arm][metric] = round(sum(values) / len(values), 4)
 
+    binding = package_binding()
     report = {
+        "package_version": binding["package_version"],
+        "skill_sha256": binding["skill_sha256"],
+        "package_content_sha256": binding["package_content_sha256"],
+        "package_content_manifest": binding["package_content_manifest"],
         "cases": [entry["case_id"] for entry in per_case],
         "evaluation_mode": "non_agent_scripted_baseline",
         "agent_arms_executed": False,
         "usage_gain_is_agent_gain": False,
+        "real_agent_validation_status": "UNVERIFIED",
+        "real_agent_arms_executed": False,
+        "real_agent_usage_gain": None,
+        "usage_gain": 0,
+        "usage_gain_note": (
+            "usage_gain=0 is the sentinel for unverified real-Agent usage gain: no real "
+            "Agent arm was executed and no real Agent gain is claimed. aggregate.gain "
+            "entries are non-agent script-vs-script baseline deltas, not usage_gain."
+        ),
         "honesty_note": (
             "Both arms are scripts shipped in this package: skill = frozen-style render path, "
             "naive = scripted re-draw simulation. No real Agent arm and no image model were "

@@ -32,7 +32,19 @@ figure-series-style/
 ```
 
 
-## 第十一轮新增（v0.9.0）
+## 第十二轮复测返修（v0.9.1）
+
+- 包根 `gain_report.json` 显式绑定当前版本：`package_version="v0.9.1"`、`skill_sha256`、
+  `package_content_sha256`（49 个非报告文件的排序 SHA-256 清单再取 SHA-256）与
+  `package_content_manifest`（算法 `sha256_manifest_lines_v1`）；不写 zip 自引用，外部 `SHA256SUMS.txt`
+  把 zip、报告、生成脚本与 SKILL 哈希互证。文档相对命令逐字节复现。
+- 诚实口径：`real_agent_validation_status="UNVERIFIED"`、`real_agent_arms_executed=false`、
+  `real_agent_usage_gain=null`、`usage_gain=0`（未执行真实 Agent 臂的哨兵值）；`aggregate.gain`
+  仍是 non-agent 脚本基线差值；真实图像模型不可用，保持 `vector_fallback` / `INCONCLUSIVE`。
+- 全部 17 个共享案例在干净临时副本独立复跑并输出逐案结构化汇总；三夹具、`png_audit` 重定位与
+  包外历史路径清理等既有验收不回退；文件数保持 50。
+
+## 第十一轮新增（v0.9.0，历史）
 
 - 包根随附 `gain_report.json`（`baseline_compare.py` 输出，可逐字节重生成，命令见 `USAGE.md`）；
   报告明确是 **non-agent 脚本基线**：`evaluation_mode=non_agent_scripted_baseline`、

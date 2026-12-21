@@ -47,7 +47,7 @@ description: 把一组科研系列示意图冻结成可复用的对象清单、�
 ## 自查
 
 1. `python selftest/run_selftest.py`：3 个 mock 各 3 轮，`deterministic=true`、`status=pass`，负例按预期报错，数据异常只记 anomaly 且 `status=ok`、可用图不减；`hidden_risk_probes` 9 项全过（新增/替换图、5 图、动态 id、默认值、字体回退、模型重试/降级、畸形/超时/缺 PNG/错画布/篡改、长标签）。
-2. `python baseline_compare.py --case ...`（`--frozen` 可选）：naive 整图重画对照（non-agent 脚本基线，非真实 Agent 增益）；包根 `gain_report.json` 见 `USAGE.md`；`--report` 省略写包外。
+2. `python baseline_compare.py --case ...`（`--frozen` 可选）：naive整图重画（non-agent 脚本基线，非真实Agent增益）；包根 `gain_report.json` (v0.9.1)绑定见 `USAGE.md`；`--report` 省略写包外。
 3. `python compliance_check.py --package .`：文件数、单文件体积、总体积、二进制、符号链接、凭证、frontmatter 八项全过。
 4. `selftest/run_mutation_tests.py` 四类篡改全被捕获；`run_font_metrics.py` 与 `png_audit.py --out <dir>` 核对字宽与 PNG 可独立打开。
 5. 不得用“看起来一致”作为通过理由；`LIMITS.md` 不免除检查失败。

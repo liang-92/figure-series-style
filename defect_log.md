@@ -2,7 +2,7 @@
 
 级别：P0 结构/交付不可用，P1 维度失分，P2 可读性/维护性。P0 与 P1 必须清零才可交付。
 
-> 说明（v0.9.0）：表中出现的 `runtime_out/...` 路径均为历史外部运行记录（未随包），不充当包内验收依据；当前验收以包内可复现命令与报告索引为准。
+> 说明（v0.9.1）：表中出现的 `runtime_out/...` 路径均为历史外部运行记录（未随包），不充当包内验收依据；当前验收以包内可复现命令与报告索引为准。
 
 | ID | 级别 | 现象 | 证据 | 修复 | 复测 |
 | --- | --- | --- | --- | --- | --- |
@@ -175,3 +175,10 @@
 | D60 | P2 | `SUBMISSION.md`、`LIMITS.md`、`USAGE.md`、`README.md` 把包外 `runtime_out/...` 当作当前证据 | 多轮迭代遗留历史外部路径 | SUBMISSION 的 Alpha 规则与输出契约回显改为包内 `run_case.py` 可复现命令；模型分支改为 `selftest` 受控 stub 并标注历史外部运行不充当验收依据；LIMITS 同步；defect_log 表头声明 `runtime_out/...` 均为历史记录；USAGE 示例改 `<包外输出目录>` | `grep -n runtime_out` 在 SUBMISSION.md/LIMITS.md/USAGE.md/README.md/SKILL.md 为 0 命中；defect_log 命中行均在“历史外部运行记录”声明下 |
 | D61 | P2 | `defect_log.md` D5/D55 仍写旧的 `reports/gain_report.json` 路径 | 历史条目未随版本更新 | D5/D55 改述为当时路径并注明已废弃；包根 `gain_report.json` 为当前路径 | `grep -n "reports/gain_report" defect_log.md` 仅余“当时”历史说明行 |
 | D62 | P2 | `compliance_check.py` 的 SKILL 上限为 8 KB，与验收口径 7500 字节不一致 | 常量沿用平台旧上限 | `MAX_SKILL_BYTES = 7500`，docstring/USAGE 同步 | `compliance_check.py` 八项 pass；`SKILL.md` 7495 字节 |
+
+## 第十六轮第四轮复测返修（D63–D64，v0.9.1）
+
+| 编号 | 级别 | 现象 | 根因 | 修复 | 验证 |
+| --- | --- | --- | --- | --- | --- |
+| D63 | P0 | 包根 `gain_report.json` 合法可复现，但未绑定当前版本、SKILL 与包内容清单哈希；zip 哈希也不能自引用 | v0.9.0 报告只写 non-agent 口径与指标，无包身份字段 | `baseline_compare.py` 增 `PACKAGE_VERSION="v0.9.1"` 与 `package_binding()`，报告顶层写 `package_version`/`skill_sha256`/`package_content_sha256`/`package_content_manifest`（49 文件排序清单算法）；包外 `SHA256SUMS.txt` 互证 zip/报告/脚本/SKILL | 干净副本按 USAGE.md 两条命令逐字节复现；`sha256sum` 与包外记录一致；`compliance_check.py` 50 文件八项 pass |
+| D64 | P1 | 17 个共享案例本轮未独立全量复跑；文档仍以旧版本号作为当前包定义 | 上一轮只跑了三夹具专项与旧报告引用 | 在干净临时副本独立复跑 17 案例 × 3 次，生成逐案结构化汇总（status/case_id/provenance/warnings/关键结果哈希）；当前版本引用统一 v0.9.1，历史条目加历史标注 | 17/17 案例通过预期断言（含 3 边界失败按预期 fail），三夹具 9 次 `CASE_ID_MISMATCH=0`，`png_audit` 重定位通过、篡改结构化失败；真实模型不可用保持 INCONCLUSIVE |

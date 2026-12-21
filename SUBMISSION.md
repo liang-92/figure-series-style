@@ -1,6 +1,6 @@
 # SUBMISSION
 
-版本：v0.9.0（在只读 v0.8.9 冻结包上复制升版：包根新增可逐字节复现的 `gain_report.json`（non-agent 脚本基线：`evaluation_mode=non_agent_scripted_baseline`、`agent_arms_executed=false`、`usage_gain_is_agent_gain=false`），替换未引用的静态样例 `selftest/reports/global_style_report.json`，文件数保持 50；`png_audit.py` 支持 `/app/output/...` 路径回退到 `--out`，失败写结构化 `failures`/`errors` 且不抛裸 Traceback；`USAGE`/`README`/`SKILL` 写入外部 `case_id` 标准调用包装，清理包外历史输出路径的当前证据引用；`compliance_check.py` 的 SKILL 上限收紧到 7500 字节。此前 v0.8.9（在只读 v0.8.8 冻结包上复制升版：`layout_signature` 改为从 SVG 探针回读的结构几何（schema 3.0：canvas、panel_boxes、节点槽位、箭头几何），模型路径与矢量路径同一口径并新增 `style_facts`/`asset_alignment`；PNG 预览同画布与内容配准、篡改可拒；模型畸形/超时/缺 PNG 失败用例；长标签换行预算修复；外部 `case_id` 覆盖；`baseline_compare.py` 默认报告移出包；`SKILL.md` ≤7500 字节。此前 v0.8.8：`layout_signature` 拆成结构几何 `layout_signature`、对象绑定 `object_binding` 与只作信息字段的 `text_metrics_signature`；冻结结构检查通过与失败都留 evidence；`result.status` 与 `series_audit.overall_status` 同源。）
+版本：v0.9.1（第四轮复测最小返修：包根 `gain_report.json` 绑定 `package_version="v0.9.1"`、`skill_sha256`、`package_content_sha256` 与 `package_content_manifest`，文档相对命令逐字节可复现；non-agent 脚本基线、真实 Agent 未验证、`usage_gain=0` 哨兵值；全部 17 个共享案例在干净副本独立复跑并交付逐案结构化证据；不新增文件仍 50 文件；旧 v0.9.0 冻结包只读未改。此前 v0.9.0：在只读 v0.8.9 冻结包上复制升版：包根新增可逐字节复现的 `gain_report.json`（non-agent 脚本基线：`evaluation_mode=non_agent_scripted_baseline`、`agent_arms_executed=false`、`usage_gain_is_agent_gain=false`），替换未引用的静态样例 `selftest/reports/global_style_report.json`，文件数保持 50；`png_audit.py` 支持 `/app/output/...` 路径回退到 `--out`，失败写结构化 `failures`/`errors` 且不抛裸 Traceback；`USAGE`/`README`/`SKILL` 写入外部 `case_id` 标准调用包装，清理包外历史输出路径的当前证据引用；`compliance_check.py` 的 SKILL 上限收紧到 7500 字节。此前 v0.8.9（在只读 v0.8.8 冻结包上复制升版：`layout_signature` 改为从 SVG 探针回读的结构几何（schema 3.0：canvas、panel_boxes、节点槽位、箭头几何），模型路径与矢量路径同一口径并新增 `style_facts`/`asset_alignment`；PNG 预览同画布与内容配准、篡改可拒；模型畸形/超时/缺 PNG 失败用例；长标签换行预算修复；外部 `case_id` 覆盖；`baseline_compare.py` 默认报告移出包；`SKILL.md` ≤7500 字节。此前 v0.8.8：`layout_signature` 拆成结构几何 `layout_signature`、对象绑定 `object_binding` 与只作信息字段的 `text_metrics_signature`；冻结结构检查通过与失败都留 evidence；`result.status` 与 `series_audit.overall_status` 同源。）
 
 ## 好任务
 
@@ -65,7 +65,7 @@
 `figure-series-style_selftest/test_report.json`，命令输出会打印实际路径），包内文件在运行时不被改写。
 `reconciliation` 段每次按包内实际全部文件重算文件数与字节数，不排除任何包内文件。包根 `gain_report.json` 是冻结报告：只有显式 `--report gain_report.json` 才重写它（确定性、逐字节一致），默认仍写包外临时目录。
 
-对账口径（包内全部文件）：50 文件 / 593667 字节。
+对账口径（包内全部文件）：50 文件 / 605738 字节。
 
 运行数、案例数、确定性、文件数、字节任一项不一致，`match=false` 且自测退出码非 0；不再区分
 `package_match` 与 `match`。
@@ -95,18 +95,20 @@
 | 输出契约回显 | `python run_case.py --case selftest/cases/mock_4fig.json --out <包外目录>` 的 `result.output_contract` | 只回显 case 声明的 `figure_a..d_{svg,png}` 8 个键，`value` 回填实际写出的 `figures/fig_a.svg` 等；包自述在 `output_contract_self`，不混入回显对象 |
 | 模型分支 | `python selftest/run_selftest.py` 的 `model_gate_failures`（受控 stub 生成器，非真实模型） | 畸形/超时回退矢量并写 `limits`；仅 SVG 输出自动栅格化预览且 `backend=model`、`image_model_executed=false`；扁平产物被门禁拦下属历史外部运行记录（未随包），不充当包内验收依据 |
 | 契约校验 | `python contract_guard.py ...` | `pass (case_json)` |
-| 包合规 | `python compliance_check.py --package .` | 50 文件 / 593667 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
+| 包合规 | `python compliance_check.py --package .` | 50 文件 / 605738 字节，八项全过（最终扫描；无 png/pyc/__pycache__） |
 | v0.8.8 布局签名拆分回归 | 17 共享案例 × 3 次（包外 `regression_evidence_v0.8.8/g01`；含 strict、contract_guard、契约自检） | p4 与 h2 各 3/3：`status=ok`、`failures=[]`、`style_reused_from_frozen=true`、`structure_preserved=pass`，且 `frozen:<fig>/layout_signature` 以通过项在列；其余主案例 8/8、探针 5/5 全过；b1/b2/h1 按预期 `status=failed`，strict 与 guard 均过；负向 fixture（add_node、arrow_shift）各 3/3 报 `frozen:fig_1/layout_signature`、`status=fail` |
 | v0.8.9 第三轮返修自测 | `python selftest/run_selftest.py --runs 3 --report <包外>` | 全部用例 pass；隐藏风险探针 9/9（新增 `model_gate_failures`、`long_label_stability`）；确定性 true；对账 50 文件匹配 |
 | v0.8.9 模型门禁失败用例 | 同上 `model_gate_failures` | 畸形 XML：`status=ok`、`backend=vector_fallback`、`limits` 含 `model_output_malformed`、`model_retry` attempts 1,1,2,2；超时 1 s：`backend=vector_fallback`、`limits` 含 `model_call_timeout`；仅 SVG：`png_source=rendered_from_svg`、`layout_signature` 与同几何矢量相等、`png_audit` rc=0、`preview_binding` 全 match；错画布 PNG：fail 于 `png_preview`+`svg_png_same_canvas`；运行后改像素：`png_audit` rc=1 失败项 `result_png_sha256`+`png_registration` |
 | v0.8.9 长标签稳定性 | 同上 `long_label_stability` | 96 字符标签：`status=ok`、`label_fit` pass、`layout_signature` 与基线相等、`text_metrics_signature` 变化、长标签节点框不越槽位 |
 | v0.8.9 外部 case_id 覆盖 | `run_case.py --case-id <id>`；`validation_all.json` 复核 | `result.case_id` 取覆盖值、`case_id_provenance.source=cli`；3 个夹具在显式 `--case-id` 下 `strict_contract_v2` 0 issues；不传时警告仍在（外部清单与夹具内嵌 id 不一致） |
 | v0.8.9 baseline 默认路径 | `python baseline_compare.py --case ... --frozen ...`（不传 `--report`） | 报告写到 `/tmp/figure-series-style_gain_*/gain_report.json`，包内文件数不变 |
-| v0.9.0 包根 gain_report | `python run_case.py ... --freeze /tmp/g01_gain_frozen` 后 `python baseline_compare.py --case examples/example_series_3fig.json --workdir /tmp/g01_gain_work --frozen /tmp/g01_gain_frozen --report gain_report.json` | 包根 `gain_report.json` 合法且重生成逐字节一致；`evaluation_mode=non_agent_scripted_baseline`、`agent_arms_executed=false`、`usage_gain_is_agent_gain=false`；skill 1.0/1.0/1.0 vs naive 0.8333/0.7778/0.2222；无绝对路径 |
-| v0.9.0 png_audit 路径回退与结构化失败 | `python png_audit.py --out <复制出的输出目录> --report /tmp/png_audit.json`（不改写 JSON） | 正常输出 `status=pass`、`figures=2`、2/2 pass；删除 PNG → rc=1、`failures[].reason=preview_missing`、`asset` 为该 PNG；破坏字节流 → rc=1、`reason=png_decode_error`；换图/改像素 → rc=1、`reason=check_failed` 并列出 `failed_checks` |
-| v0.9.0 外部 case_id 标准包装 | USAGE 包装命令（`--case-id` / `case_id.txt` + `contract_guard.py --case-id`） | `c601_no_tool`、`c6011-p4-frozen-add` 用 cli、`c601_mismatch_retry` 用 sidecar，各 3 次：`result.case_id` 等于清单 id、`case_id_provenance.source` 为 `cli:--case-id`/`sidecar:case_id.txt`、`strict_contract` 0 issues、`CASE_ID_MISMATCH` 为 0；不传时仍诚实报 warning |
+| v0.9.0 包根 gain_report （历史） | `python run_case.py ... --freeze /tmp/g01_gain_frozen` 后 `python baseline_compare.py --case examples/example_series_3fig.json --workdir /tmp/g01_gain_work --frozen /tmp/g01_gain_frozen --report gain_report.json` | 包根 `gain_report.json` 合法且重生成逐字节一致；`evaluation_mode=non_agent_scripted_baseline`、`agent_arms_executed=false`、`usage_gain_is_agent_gain=false`；skill 1.0/1.0/1.0 vs naive 0.8333/0.7778/0.2222；无绝对路径 |
+| v0.9.1 包根 gain_report 绑定 | 同上两条 USAGE.md 命令（cwd=包根，`--report gain_report.json`） | 50 文件逐字节复现；`package_version=v0.9.1`、`skill_sha256`、`package_content_sha256`（49 文件排序清单 SHA-256）、`package_content_manifest`（`sha256_manifest_lines_v1`）；`real_agent_validation_status=UNVERIFIED`、`real_agent_usage_gain=null`、`usage_gain=0` 哨兵；`aggregate.gain` 仅脚本基线差值；无 zip 自引用 |
+| v0.9.0 png_audit 路径回退与结构化失败 （历史） | `python png_audit.py --out <复制出的输出目录> --report /tmp/png_audit.json`（不改写 JSON） | 正常输出 `status=pass`、`figures=2`、2/2 pass；删除 PNG → rc=1、`failures[].reason=preview_missing`、`asset` 为该 PNG；破坏字节流 → rc=1、`reason=png_decode_error`；换图/改像素 → rc=1、`reason=check_failed` 并列出 `failed_checks` |
+| v0.9.0 外部 case_id 标准包装 （历史） | USAGE 包装命令（`--case-id` / `case_id.txt` + `contract_guard.py --case-id`） | `c601_no_tool`、`c6011-p4-frozen-add` 用 cli、`c601_mismatch_retry` 用 sidecar，各 3 次：`result.case_id` 等于清单 id、`case_id_provenance.source` 为 `cli:--case-id`/`sidecar:case_id.txt`、`strict_contract` 0 issues、`CASE_ID_MISMATCH` 为 0；不传时仍诚实报 warning |
 | v0.8.9 包合规 | `python compliance_check.py --package .` | 50 文件 / `562636` 字节，八项全过；`SKILL.md` 7495 字节 |
-| v0.9.0 包合规 | `python compliance_check.py --package . --report /tmp/compliance.json` | 50 文件 / 593667 字节，八项全过；`SKILL.md` 7495 字节 |
+| v0.9.0 包合规（历史） | `python compliance_check.py --package . --report /tmp/compliance.json` | 50 文件 / 593667 字节，八项全过；`SKILL.md` 7495 字节 |
+| v0.9.1 包合规 | `python compliance_check.py --package . --report /tmp/compliance.json` | 50 文件 / 605738 字节，八项全过；`SKILL.md` 7495 字节 |
 | v0.8.7 复核返修回归（历史） | 最终复核 c6011-p4-frozen-add / c6011-b1-missing-asset / 官方主案例 3 次 | 该轮 p4 为 `status=fail`，已由 v0.8.8 消除；b1：`result.json` 存在、`status=failed`、`MISSING_ASSET`、strict contract pass；主案例：`status=ok`、四维 pass、`backend=vector_fallback`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null` |
 | v0.8.6 隐藏风险探针 | `python selftest/run_selftest.py --runs 3 --report <包外>` | `hidden_risk_probes` 7/7 pass：新增 4 图与替换 3 图复用、5 图、动态 id、样式默认来源、字体回退链、模型对象数重试/回退、无生图工具降级 |
 | v0.8.6 新增/替换持久化 | `run_case.py --freeze` / `--frozen`（包外 evidence 目录） | 两组输出均含逐图 `asset_map.json`/`style.json`/`invariant.json`/`invariants.json`/`diff_report.json`/`result.json` 与 SVG/PNG；旧图 SVG 哈希不变，`frozen_layout_checks` 匹配 |
@@ -130,3 +132,20 @@ Pillow 基础形状兜底预览）；声明图全部在磁盘上时顶层写 `st
 相等；naive 臂是受控模拟。
 
 
+## v0.9.1 第四轮复测最小返修：gain_report 绑定与全量复跑
+
+- 修改文件（不新增/不删除，仍 50 文件）：`baseline_compare.py`（`PACKAGE_VERSION="v0.9.1"`、
+  `package_binding()`、诚实字段）、`gain_report.json`（重新生成并带绑定）、
+  `CHANGELOG.md`/`README.md`/`USAGE.md`/`LIMITS.md`/`SUBMISSION.md`/`SKILL.md`/`defect_log.md`（版本与证据口径）。
+- 绑定字段：`package_version`、`skill_sha256`、`package_content_sha256`、`package_content_manifest`
+  （49 个非报告文件，按 POSIX 相对路径排序的 `<sha256>  <path>\n` 清单整体 SHA-256；排除
+  `gain_report.json`，忽略运行期 `__pycache__/`/`*.pyc`）。复现命令见 `USAGE.md`「baseline_compare.py」；
+  包外 `SHA256SUMS.txt` 并列记录 zip、包内 `gain_report.json`、`baseline_compare.py`、`SKILL.md` 的
+  SHA-256，互证而不把 zip 哈希写进包内。
+- 诚实口径：non-agent 脚本基线不变；`real_agent_validation_status="UNVERIFIED"`、
+  `real_agent_arms_executed=false`、`real_agent_usage_gain=null`、`usage_gain=0`（未验证哨兵）；
+  真实图像模型仍不可用，保持 `vector_fallback`、`image_model_executed=false`、`model_tool_invoked=false`、
+  `style_validation_status=INCONCLUSIVE`、`local_strict_score=null`；`mismatch_retry` 的受控 stub 不是真实模型。
+- 回归：在干净临时副本独立复跑全部 17 个共享案例 × 3 次，逐案汇总（`status`、`case_id`、
+  `case_id_provenance`、`warnings`、关键结果哈希）与命令保存在包外返修证据目录；三夹具各 3 次
+  `CASE_ID_MISMATCH=0`，`png_audit.py` 按 `--out` 重定位、缺/坏/篡改 PNG 返回非零并写结构化失败。

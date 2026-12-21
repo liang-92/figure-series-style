@@ -132,7 +132,7 @@ id→`panel_id`/`lane`/槽位中心、箭头 from/to/relation 与 stroke_width�
 - 预览配准容差为 max(8 px, 画布短边 1%)，只证明 PNG 与 SVG 同一画布且墨迹范围一致，不证明
   逐像素一致；真实模型自带的 PNG 预览若与 SVG 几何差异过大，会在 `svg_png_content_registration`
   判 fail。
-## 17. v0.9.0 外部验收边界
+## 17. v0.9.0（历史）外部验收边界
 
 - 包根 `gain_report.json` 是随包冻结报告，口径为 non-agent 脚本基线（skill 臂=冻结样式渲染脚本，
   naive 臂=脚本化整图重画模拟）；没有真实 Agent 臂，不声称真实 Agent 增益，也不含平台分。
@@ -146,3 +146,19 @@ id→`panel_id`/`lane`/槽位中心、箭头 from/to/relation 与 stroke_width�
 - 真实图像模型/托管生图工具仍不可用：`image_model_executed=false`、`model_tool_invoked=false`、
   `backend=vector_fallback`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null`；
   受控 stub 结果（`model_gate_failures`）只验证控制流与门禁，不冒充模型质量通过。
+
+## 18. v0.9.1 外部验收边界
+
+- 包根 `gain_report.json` 顶层绑定 `package_version="v0.9.1"`、`skill_sha256`、
+  `package_content_sha256` 与 `package_content_manifest`；内容清单哈希覆盖除 `gain_report.json` 自身外的
+  49 个包内常规文件（按相对路径排序的 SHA-256 清单再取 SHA-256）。包内不能自引用 zip SHA-256，
+  zip/报告/生成脚本/SKILL 哈希由包外 `SHA256SUMS.txt` 互证。
+- 真实 Agent 臂仍未执行：`real_agent_validation_status="UNVERIFIED"`、`real_agent_arms_executed=false`、
+  `real_agent_usage_gain=null`、`usage_gain=0`（未验证哨兵值）；`aggregate.gain` 是 non-agent 脚本基线
+  差值，不是真实 Agent 增益或模型质量证明。
+- 真实图像模型仍不可用：主案例保持 `vector_fallback`、`image_model_executed=false`、
+  `model_tool_invoked=false`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null`；
+  `c601_mismatch_retry` 的 `model_tool_invoked=true` 只来自受控 stub，`image_model_executed=false`，
+  不是真实模型执行。
+- 全部 17 个共享案例的逐案结构化复跑汇总、三夹具 `CASE_ID_MISMATCH=0` 与 `png_audit.py` 重定位/
+  结构化失败证据保存在包外返修证据目录；包内不新增文件（仍 50 文件）。

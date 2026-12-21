@@ -1,6 +1,28 @@
 # CHANGELOG
 
-## v0.9.0
+## v0.9.1
+
+第四轮复测后最小范围返修（在只读 v0.9.0 冻结包上复制升版；不新增文件，仍 50 文件）：
+
+- P0 绑定：`baseline_compare.py` 增加 `PACKAGE_VERSION = "v0.9.1"` 与 `package_binding()`，包根
+  `gain_report.json` 顶层新增 `package_version`、`skill_sha256`、`package_content_sha256` 与
+  `package_content_manifest`。内容清单算法 `sha256_manifest_lines_v1`：包根下除 `gain_report.json`
+  自身外的 49 个常规文件按 POSIX 相对路径排序，每行 `<file_sha256>  <posix_relative_path>\n` 的
+  UTF-8 字节拼接后再取 SHA-256（运行期 `__pycache__/`、`*.pyc` 忽略）。包内不自引用 zip SHA-256；
+  zip、包内 `gain_report.json`、`baseline_compare.py` 与 `SKILL.md` 的哈希由包外 `SHA256SUMS.txt` 互证。
+  `USAGE.md` 的文档相对命令可在干净副本逐字节复现。
+- 诚实口径：`evaluation_mode=non_agent_scripted_baseline`、`agent_arms_executed=false`、
+  `usage_gain_is_agent_gain=false` 不变，新增 `real_agent_validation_status="UNVERIFIED"`、
+  `real_agent_arms_executed=false`、`real_agent_usage_gain=null`、`usage_gain=0`（未验证哨兵值）；
+  `aggregate.gain` 仅是 non-agent 脚本基线差值，不冒充真实 Agent 增益。
+- 全量回归：在干净临时副本独立复跑全部 17 个共享案例 × 3 次并输出逐案结构化汇总（`status`、
+  `case_id`、`case_id_provenance`、`warnings`、关键结果哈希）；三夹具各 3 次 `CASE_ID_MISMATCH=0`、
+  `png_audit.py` 按 `--out` 重定位与结构化失败保持；证据与命令在包外 `fix_report.md`/`evidence/`。
+- 真实图像模型仍不可用：主案例保持 `backend=vector_fallback`、`image_model_executed=false`、
+  `model_tool_invoked=false`、`style_validation_status=INCONCLUSIVE`、`local_strict_score=null`；
+  `c601_mismatch_retry` 的受控 stub 不是真实模型。旧 v0.9.0 zip 只读未改动。
+
+## v0.9.0（历史）
 
 第四轮返修（在只读 v0.8.9 冻结包上复制升版，包内文件数保持 50）：
 

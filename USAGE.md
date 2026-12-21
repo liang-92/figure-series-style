@@ -124,8 +124,9 @@ python baseline_compare.py --case A.json [B.json ...] --workdir tmp/baseline [--
 每案例值与聚合值，报告保留两组真实产物目录（`skill/` 与 `naive/`）。`--report` 省略时写到包外临时目录
 （`tempfile.mkdtemp(prefix="figure-series-style_gain_")`），包内不建 `reports/`，运行不污染包目录。
 
-v0.9.0 起包根随附冻结的 `gain_report.json`（案例 `g01-example-3fig`，冻结快照复用；skill 1.0/1.0/1.0，
-naive 0.8333/0.7778/0.2222）。在包根目录执行以下两条命令即可逐字节复现（覆盖包根同名文件，内容不变）：
+v0.9.0 起包根随附冻结的 `gain_report.json`，v0.9.1 起报告显式绑定当前包（案例 `g01-example-3fig`，
+冻结快照复用；skill 1.0/1.0/1.0，naive 0.8333/0.7778/0.2222）。在包根目录执行以下两条命令即可逐字节复现
+（覆盖包根同名文件，内容不变）：
 
 ```bash
 python run_case.py --case examples/example_series_3fig.json --out /tmp/g01_gain_frozen --freeze /tmp/g01_gain_frozen
@@ -137,6 +138,19 @@ python baseline_compare.py --case examples/example_series_3fig.json --workdir /t
 `usage_gain_is_agent_gain=false` 与 `honesty_note`：两臂都是包内脚本（skill=冻结样式渲染路径，
 naive=脚本化整图重画模拟），未执行真实 Agent 臂与图像模型；差值不是真实 Agent 增益、不是模型质量
 证据、不是平台分。`frozen_source` 只记 `frozen_style_digest:<样式摘要>`（由快照样式计算，与快照目录名/位置无关，不写任何路径）。
+
+v0.9.1 绑定字段（由 `baseline_compare.py` 的 `PACKAGE_VERSION` 与 `package_binding()` 生成）：
+
+- `package_version="v0.9.1"`、`skill_sha256`（`SKILL.md` 原始字节 SHA-256）。
+- `package_content_sha256`：算法 `sha256_manifest_lines_v1`，包根下除 `gain_report.json` 自身外的
+  49 个常规文件按 POSIX 相对路径排序，每行 `<file_sha256>  <posix_relative_path>\n` 的 UTF-8 字节
+  拼接后再取 SHA-256（运行期 `__pycache__/` 与 `*.pyc` 忽略）；`package_content_manifest` 写明算法、
+  定义、文件数 49 与排除项。
+- zip 自身的 SHA-256 不写进包内 JSON（避免自引用）；由包外交付目录 `SHA256SUMS.txt` 将 zip、包内
+  `gain_report.json`、`baseline_compare.py` 与 `SKILL.md` 哈希并列互证，复现命令记录在返修报告。
+- 诚实字段：`real_agent_validation_status="UNVERIFIED"`、`real_agent_arms_executed=false`、
+  `real_agent_usage_gain=null`、`usage_gain=0`（未执行真实 Agent 臂的哨兵值，不声称已测真实增益；
+  `aggregate.gain` 仍是 non-agent 脚本基线差值）。
 
 ## 示例案例（examples/）
 
