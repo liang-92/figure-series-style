@@ -17,12 +17,12 @@
       "text_accuracy": 1.0
     }
   },
+  "baseline_note": "Both arms are deterministic scripts in this package: skill = frozen-style render path, naive = scripted re-draw simulation. Measured from written SVG files.",
   "cases": [
-    "g01-example-3fig"
+    "example-3fig"
   ],
   "evaluation_mode": "non_agent_scripted_baseline",
   "frozen_source": "frozen_style_digest:e7112db0c76852d9",
-  "honesty_note": "Both arms are scripts shipped in this package: skill = frozen-style render path, naive = scripted re-draw simulation. No real Agent arm and no image model were executed. The gain values are script-vs-script baseline deltas; they are not real Agent usage gain, not model quality evidence and not a platform score.",
   "package_content_manifest": {
     "algorithm": "sha256_manifest_lines_v1",
     "definition": "SHA-256 over the UTF-8 bytes of sorted lines '<file_sha256>  <posix_relative_path>\\n' covering every regular file under package root except gain_report.json (transient __pycache__/ and *.pyc are ignored)",
@@ -35,11 +35,11 @@
       "*.pyc"
     ]
   },
-  "package_content_sha256": "4392c52fbc1b908870ef1d8292c776998a135dea29a77a9688ebb981f7e1020f",
-  "package_version": "v0.9.1",
+  "package_content_sha256": "8712cb82715ba9e764914c39888cfcfb6aff5629e85dd2648ef35b4da0cfedfa",
+  "package_version": "v0.9.4",
   "per_case": [
     {
-      "case_id": "g01-example-3fig",
+      "case_id": "example-3fig",
       "gain": {
         "structure_fidelity": 0.1667,
         "style_consistency": 0.7778,
@@ -203,12 +203,9 @@
       "skill_style_reused_from_frozen": true
     }
   ],
-  "real_agent_arms_executed": false,
-  "real_agent_usage_gain": null,
-  "real_agent_validation_status": "UNVERIFIED",
-  "simulation_note": "naive arm = same renderer fed the inputs of a from-scratch re-draw (no frozen style, sequential arrows, labels re-written and truncated). Both arms are measured from written SVG files by the same probe; the numbers describe this controlled simulation, not any specific model. text_accuracy compares whitespace-insensitively because wrapping inserts line breaks that the source text does not contain.",
-  "skill_sha256": "59896e2a59d30bae07c179bef0089a5661b9a5fe23eb28fe49430315c674c38a",
+  "simulation_note": "naive arm = same renderer fed inputs of a from-scratch re-draw (no frozen style, sequential arrows, labels rewritten and truncated). Both arms are measured from written SVG files by the same probe; text_accuracy compares whitespace-insensitively because wrapping inserts line breaks that the source text does not contain.",
+  "skill_sha256": "ca4ab33082854f1b7f8fb41aef721c594455fdf3fe4803323b0514e561326708",
   "usage_gain": 0,
   "usage_gain_is_agent_gain": false,
-  "usage_gain_note": "usage_gain=0 is the sentinel for unverified real-Agent usage gain: no real Agent arm was executed and no real Agent gain is claimed. aggregate.gain entries are non-agent script-vs-script baseline deltas, not usage_gain."
+  "usage_gain_note": "usage_gain=0 is the sentinel for this non-agent scripted baseline; aggregate.gain entries are script-vs-script baseline deltas, not usage_gain."
 }

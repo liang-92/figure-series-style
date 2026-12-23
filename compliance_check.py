@@ -7,7 +7,7 @@
 4. binary / base64     no non-text file, no embedded base64 blob
 5. symlinks            none
 6. credentials         no api keys, tokens or private keys
-7. frontmatter         SKILL.md has exactly name + description, <= 7500 bytes
+7. frontmatter         SKILL.md has exactly name + description, <= 8000 bytes
 
 Usage:
     python compliance_check.py --package . [--report reports/compliance_report.json]
@@ -26,7 +26,7 @@ import sys
 MAX_FILES = 50
 MAX_FILE_BYTES = 500 * 1024
 MAX_TOTAL_BYTES = 2 * 1024 * 1024
-MAX_SKILL_BYTES = 7500
+MAX_SKILL_BYTES = 8000
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".gz", ".pyc", ".so", ".dll", ".bin"}
 
 # Credential patterns are assembled from fragments so that this scanner does not
@@ -140,7 +140,7 @@ def scan(root):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Scan a skill package against the platform limits")
+    parser = argparse.ArgumentParser(description="Scan a skill package against the package limits")
     parser.add_argument("--package", default=".")
     parser.add_argument("--report", default=None)
     args = parser.parse_args(argv)

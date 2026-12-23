@@ -61,7 +61,7 @@ def _wrap_label(text, size_px, max_width, max_lines=2, safety=1.0):
     return textmetrics.wrap_text_hard(text, floor, max_width, None, safety) or [text], floor
 
 
-def build_figure(figure, case, style, symbol_by_object):
+def build_figure(figure, case, style, symbol_by_object, model_assets=None):
     canvas = canvas_of(case)
     width = canvas["width_px"]
     height = canvas["height_px"]
@@ -153,6 +153,7 @@ def build_figure(figure, case, style, symbol_by_object):
                 metrics=metrics,
                 panel_label=panel_size,
                 symbol_by_object=symbol_by_object,
+                model_assets=model_assets,
             )
             _draw_arrows(
                 panel=panel,
@@ -191,6 +192,7 @@ def _place_nodes(
     metrics,
     panel_label,
     symbol_by_object,
+    model_assets=None,
 ):
     palette = palette
     nodes = panel.get("nodes") or []
@@ -306,34 +308,64 @@ def _place_nodes(
             }
         )
 
-        symbol_primitives = _symbol_primitives(
-            symbol_name=symbol_name,
-            x=box["x"] + pad,
-            y=box["y"] + (box["h"] - symbol_size) / 2.0,
-            size=symbol_size,
-            palette=palette,
-            node_id=node["node_id"],
-            stroke_width=stroke["node"],
-        )
-        if not symbol_primitives:
-            # Unknown symbol: draw a neutral rounded square so the object still has
-            # a visible anchor and the mismatch is reported instead of hidden.
-            symbol_primitives = [
+        model_slot = _model_asset_slot(model_assets, node, panel["panel_id"])
+        if model_slot is not None:
+            # A runtime image asset may replace only its own symbol slot.  The
+            # node box, text and arrows stay independent editable vector elements.
+            primitives.append(
                 {
-                    "kind": "rect",
+                    "kind": "image",
+                    "href": model_slot["href"],
+                    "path": model_slot["path"],
                     "x": _r(box["x"] + pad),
                     "y": _r(box["y"] + (box["h"] - symbol_size) / 2.0),
                     "w": symbol_size,
                     "h": symbol_size,
-                    "rx": 3,
-                    "fill": "none",
-                    "stroke": palette["muted"],
-                    "stroke_width": stroke["node"],
-                    "cls": "symbol",
-                    "data": {"node-id": node["node_id"], "symbol": "unknown"},
+                    "cls": "symbol model-asset",
+                    "data": {
+                        "node-id": node["node_id"],
+                        "object-id": node["object_id"],
+                        "asset-id": model_slot.get("asset_id") or "",
+                        "symbol": symbol_name,
+                        "role": "model_asset",
+                        "source": "model_asset",
+                    },
                 }
-            ]
-        primitives.extend(symbol_primitives)
+            )
+            metrics.setdefault("model_assets", {})[node["node_id"]] = {
+                "asset_id": model_slot.get("asset_id"),
+                "href": model_slot["href"],
+                "sha256": model_slot.get("sha256"),
+            }
+        else:
+            symbol_primitives = _symbol_primitives(
+                symbol_name=symbol_name,
+                x=box["x"] + pad,
+                y=box["y"] + (box["h"] - symbol_size) / 2.0,
+                size=symbol_size,
+                palette=palette,
+                node_id=node["node_id"],
+                stroke_width=stroke["node"],
+            )
+            if not symbol_primitives:
+                # Unknown symbol: draw a neutral rounded square so the object still has
+                # a visible anchor and the mismatch is reported instead of hidden.
+                symbol_primitives = [
+                    {
+                        "kind": "rect",
+                        "x": _r(box["x"] + pad),
+                        "y": _r(box["y"] + (box["h"] - symbol_size) / 2.0),
+                        "w": symbol_size,
+                        "h": symbol_size,
+                        "rx": 3,
+                        "fill": "none",
+                        "stroke": palette["muted"],
+                        "stroke_width": stroke["node"],
+                        "cls": "symbol",
+                        "data": {"node-id": node["node_id"], "symbol": "unknown"},
+                    }
+                ]
+            primitives.extend(symbol_primitives)
 
         text_x = _r(box["x"] + pad + symbol_size + pad)
         total_text_h = len(lines) * line_h
@@ -353,6 +385,30 @@ def _place_nodes(
                 }
             )
     return boxes
+
+
+def _model_asset_slot(model_assets, node, panel_id):
+    """Return the validated asset mapped to this node, or None.
+
+    `model_assets` is keyed by figure id and maps node_id or object_id to an
+    asset record carrying the relative SVG href, the absolute source path and
+    the validated SHA-256.  Validation happens before layout starts, so this
+    helper only selects slots and never mutates frozen structure.
+    """
+    if not model_assets:
+        return None
+    node_id = node.get("node_id")
+    object_id = node.get("object_id")
+    if node_id in model_assets:
+        return model_assets[node_id]
+    entry = model_assets.get(object_id)
+    if entry is None:
+        return None
+    # An asset scoped to specific panels/nodes only applies to those slots.
+    targets = entry.get("node_ids")
+    if targets and node_id not in targets:
+        return None
+    return entry
 
 
 def _symbol_primitives(symbol_name, x, y, size, palette, node_id, stroke_width):

@@ -1,5 +1,5 @@
 {
-  "case_id": "g01-example-3fig",
+  "case_id": "example-3fig",
   "task": "series_unify",
   "canvas": {"width_px": 1200, "height_px": 720, "orientation": "landscape"},
   "figures": [

@@ -1,5 +1,5 @@
 {
-  "case_id": "g01-series-base",
+  "case_id": "series-base",
   "task": "series_unify",
   "canvas": {
     "width_px": 1280,

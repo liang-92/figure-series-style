@@ -70,6 +70,25 @@ Subject: a process step token: rounded block with a single arrow tip on the righ
 Shape: block plus one triangular tip, nothing inside the block.
 ```
 
+## 6.1 Runtime delivery contract (Agent-native image tool)
+
+When the executing Agent holds a native image tool declared in `resources.yaml`
+(`mode=agent_tool`), call that tool directly with the asset-level prompt above:
+
+1. Generate one PNG per newly illustrated or unified asset (one generation plus at
+   most one correction). Save it as
+   `/app/work/model_assets/<figure_id>/<asset_id>.png`, or declare it in
+   `/app/work/model_assets/manifest.json` with `figure_id`, `asset_id`, `png`,
+   optional `sha256`, `tool` and `call_index`.
+2. Record `tool`, `call_index`, `saved_path` and `sha256` in `model_calls.json`
+   (the runner also registers and validates discovered assets).
+3. Run `python run_case.py --case /input/case.json --out /app/output --mode model
+   --model-assets /app/work/model_assets`. The runner embeds each accepted PNG as
+   one `<image href="assets/model/...">` asset slot while node rectangles, arrow
+   paths and text stay independent editable vector elements. Missing, invalid or
+   hash-mismatched assets fall back to the deterministic vector renderer with
+   `limits`; never ship a rejected asset as delivered.
+
 ## 7. Retry and fallback policy
 
 1. First attempt: template + hard constraints + the case's own `role` text from `asset_map.json`.

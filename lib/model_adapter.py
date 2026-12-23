@@ -41,43 +41,27 @@ def find_resources(explicit=None):
 
 
 def probe(explicit=None):
-    """Best-effort discovery of an image tool.
+    """Discover an image backend declared in resources.yaml.
 
-    Two independent sources are accepted, in this order:
-    1. an explicit `--image-tool` value (validated with shutil.which);
-    2. a `resources.yaml` entry whose key mentions image/generate, whose value
-       names an executable on PATH.
+    Delegates to :mod:`lib.capabilities` so the capability probe and the model
+    adapter agree on both declaration styles: a CLI executable found on PATH
+    (`mode="cli"`) or an Agent-native tool name (`mode="agent_tool"`).  No tool
+    is ever invented; missing declarations stay unavailable with a reason.
     """
-    resources = find_resources(explicit)
-    if resources is None:
-        return {
-            "available": False,
-            "tool": None,
-            "source": None,
-            "reason": "no_resources_yaml",
-        }
+    from . import capabilities
 
-    tool = None
-    for line in resources.read_text(encoding="utf-8", errors="replace").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or ":" not in stripped:
-            continue
-        key, _, value = stripped.partition(":")
-        key_lower = key.strip().lower()
-        if not any(token in key_lower for token in ("image", "draw", "generate", "vision")):
-            continue
-        candidate = value.strip().strip("\"'")
-        if candidate and shutil.which(candidate):
-            tool = candidate
-            break
-    if tool is None:
-        return {
-            "available": False,
-            "tool": None,
-            "source": str(resources),
-            "reason": "resources_yaml_has_no_runnable_image_tool",
-        }
-    return {"available": True, "tool": tool, "source": str(resources), "reason": "ok"}
+    state = capabilities.probe(explicit)
+    result = {
+        "available": bool(state.get("available")),
+        "mode": state.get("mode"),
+        "tool": state.get("tool"),
+        "source": state.get("source"),
+        "reason": state.get("reason"),
+    }
+    for key in ("key", "version", "model", "declared"):
+        if key in state:
+            result[key] = state.get(key)
+    return result
 
 
 def build_prompt(figure, case, style, asset_map):
@@ -131,7 +115,7 @@ def generate(prompt, out_path, tool, timeout=150, generator=None):
     prompt_file = out_path.with_suffix(".prompt.txt")
     prompt_file.write_text(prompt, encoding="utf-8")
     command = command_base + ["--prompt-file", str(prompt_file), "--out", str(out_path)]
-    # The wall-clock budget is a runtime fact (the platform can change it); an
+    # The wall-clock budget is a runtime fact (the runtime can change it); an
     # explicit override keeps timeout handling testable without a 150 s sleep.
     try:
         timeout = float(os.environ.get("FIGURE_MODEL_TIMEOUT_SEC", timeout))

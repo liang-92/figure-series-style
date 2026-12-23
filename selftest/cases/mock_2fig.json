@@ -1,5 +1,5 @@
 {
-  "case_id": "g01-mock-2fig",
+  "case_id": "mock-2fig",
   "task": "series_unify",
   "canvas": {
     "width_px": 1180,
@@ -10,8 +10,8 @@
     {
       "figure_id": "fig_1",
       "data_source": {
-        "schema_id": "g01-mock-shared",
-        "table": "data/g01_mock.csv",
+        "schema_id": "mock-shared",
+        "table": "data/mock.csv",
         "columns": ["treatment", "response"],
         "units": {"response": "a.u."},
         "sample_size": 30
@@ -42,8 +42,8 @@
     {
       "figure_id": "fig_2",
       "data_source": {
-        "schema_id": "g01-mock-shared",
-        "table": "data/g01_mock.csv",
+        "schema_id": "mock-shared",
+        "table": "data/mock.csv",
         "columns": ["treatment", "response"],
         "units": {"response": "a.u."},
         "sample_size": 30

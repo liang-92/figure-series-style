@@ -24,9 +24,11 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from datetime import datetime, timezone
 
 SELFTEST_DIR = pathlib.Path(__file__).resolve().parent
@@ -39,6 +41,7 @@ DEFAULT_REPORT = REPORT_ROOT / "test_report.json"
 
 import render_series  # noqa: E402
 import run_case  # noqa: E402
+import style_check  # noqa: E402
 from lib import spec, textmetrics  # noqa: E402
 
 POSITIVE_CASES = ("mock_2fig.json", "mock_4fig.json", "mock_long_label.json")
@@ -236,7 +239,7 @@ def run_failure_case(name, payload, expected_fragment, files=None, work_root=Non
 
 def run_failure_cases(work_root):
     missing = {
-        "case_id": "g01-failure-missing-figure",
+        "case_id": "failure-missing-figure",
         "input_files": [
             {"path": "series_a.svg"},
             {"path": "series_b.svg"},
@@ -253,14 +256,14 @@ def run_failure_cases(work_root):
     }
     svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#fff"/></svg>'
     columns = _base_failure_case(
-        "g01-failure-columns",
+        "failure-columns",
         ["treatment", "response"],
         ["treatment", "value"],
         {"response": "a.u."},
         {"value": "a.u."},
     )
     units = _base_failure_case(
-        "g01-failure-units",
+        "failure-units",
         ["treatment", "response"],
         ["treatment", "response"],
         {"response": "mg/L"},
@@ -288,7 +291,7 @@ def run_asset_variation_probe(work_root):
     """
     base = json.loads((SELFTEST_DIR / "cases" / "mock_2fig.json").read_text(encoding="utf-8"))
     extra = json.loads(json.dumps(base))
-    extra["case_id"] = "g01-asset-extra"
+    extra["case_id"] = "asset-extra"
     extra["assets"].append(
         {"asset_id": "A_UNUSED", "object_id": "unused_marker", "symbol": "data", "count": 1, "role": "unused metadata"}
     )
@@ -301,7 +304,7 @@ def run_asset_variation_probe(work_root):
     shutil.rmtree(extra_out, ignore_errors=True)
 
     missing = json.loads(json.dumps(base))
-    missing["case_id"] = "g01-asset-missing"
+    missing["case_id"] = "asset-missing"
     missing["assets"] = [asset for asset in missing["assets"] if asset.get("object_id") != "device"]
     missing_path = work_root / "asset_missing.json"
     missing_out = work_root / "asset_missing_out"
@@ -417,7 +420,7 @@ def _build_add_full_case():
             assets.append(asset)
             used.add(asset.get("object_id"))
     return {
-        "case_id": "g01-series-add-full",
+        "case_id": "series-add-full",
         "task": "series_unify",
         "canvas": base["canvas"],
         "figures": figures,
@@ -430,7 +433,7 @@ def _build_add_full_case():
 def _build_replace_case():
     base = json.loads((SELFTEST_DIR / "cases" / "series_base_3fig.json").read_text(encoding="utf-8"))
     clone = json.loads(json.dumps(base, ensure_ascii=False))
-    clone["case_id"] = "g01-series-replace-fig-c"
+    clone["case_id"] = "series-replace-fig-c"
     replacement = {
         "c1": "T cell",
         "c2": "Nest",
@@ -682,7 +685,7 @@ def run_figure_count_probe(work_root):
         duplicate["figure_id"] = new_id
         figures.append(duplicate)
     payload = {
-        "case_id": "g01-five-figures",
+        "case_id": "five-figures",
         "task": "series_unify",
         "canvas": base["canvas"],
         "figures": figures,
@@ -727,7 +730,7 @@ def run_dynamic_id_probe(work_root):
     root = pathlib.Path(work_root) / "dynamic_ids"
     root.mkdir(parents=True, exist_ok=True)
     payload = {
-        "case_id": "g01-dynamic-ids",
+        "case_id": "dynamic-ids",
         "canvas": {"width_px": 900, "height_px": 520, "orientation": "landscape"},
         "figures": [
             {
@@ -788,7 +791,7 @@ def run_style_provenance_probe(work_root):
     root = pathlib.Path(work_root) / "style_provenance"
     root.mkdir(parents=True, exist_ok=True)
     case = json.loads((SELFTEST_DIR / "cases" / "mock_2fig.json").read_text(encoding="utf-8"))
-    case["case_id"] = "g01-style-provenance"
+    case["case_id"] = "style-provenance"
     case["style_ref"] = {"font_family": "Arial", "font_scale_pt": {"node": 10.5}}
     case_path = root / "case.json"
     case_path.write_text(json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -850,7 +853,7 @@ def run_font_fallback_probe(work_root):
     root = pathlib.Path(work_root) / "font_fallback"
     root.mkdir(parents=True, exist_ok=True)
     case = json.loads((SELFTEST_DIR / "cases" / "mock_2fig.json").read_text(encoding="utf-8"))
-    case["case_id"] = "g01-font-fallback"
+    case["case_id"] = "font-fallback"
     case["style_ref"] = {
         "palette_variant": "cvd",
         "font_family": "NoSuchFontFamily9000, AlsoMissingFont",
@@ -1165,7 +1168,7 @@ def run_model_gate_probe(work_root):
     bad_fid = case["figures"][0]["figure_id"]
     script = _write_fixture_generator(root)
     resources = root / "resources.yaml"
-    resources.write_text("image_generator: python3\nimage_model: controlled-stub\n", encoding="utf-8")
+    resources.write_text("image_generator: python3\nimage_model: test-generator\n", encoding="utf-8")
 
     def generator(mode, tag):
         state = root / ("%s_state.json" % tag)
@@ -1254,8 +1257,8 @@ def run_model_gate_probe(work_root):
         and (svg_only.get("model_retry") or {}).get("status") == "not_needed"
         and svg_only.get("image_model_executed") is False
         and svg_only.get("model_tool_invoked") is True
-        and (svg_only.get("image_model") or {}).get("model") == "controlled-stub"
-        and (svg_only.get("image_model") or {}).get("execution_kind") == "controlled_stub_generator"
+        and (svg_only.get("image_model") or {}).get("model") == "test-generator"
+        and (svg_only.get("image_model") or {}).get("execution_kind") == "generator_override"
         and any(str(item).startswith("png_preview_rendered_from_svg") for item in (svg_only.get("limits") or []))
         and len(svg_only_figs) == 2
         and all(entry.get("png_source") == "rendered_from_svg" for entry in svg_only_figs)
@@ -1399,7 +1402,7 @@ def run_long_label_probe(work_root):
     base_path = SELFTEST_DIR / "cases" / "mock_2fig.json"
     base = json.loads(base_path.read_text(encoding="utf-8"))
     long_case = json.loads(json.dumps(base, ensure_ascii=False))
-    long_case["case_id"] = "g01-long-label"
+    long_case["case_id"] = "long-label"
     long_text = (
         "Intratumoural CD8+ effector T lymphocyte with exhausted PD-1 high phenotype and clonal expansion"
     )
@@ -1471,6 +1474,814 @@ def run_long_label_probe(work_root):
     }
 
 
+def _write_synthetic_png(path, width=32, height=32, rgba=(196, 36, 36, 255)):
+    """Write a small valid RGBA PNG with the standard library only."""
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = b"\x00" + bytes(rgba) * width
+    raw = row * height
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    blob = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+    path.write_bytes(blob)
+    return path
+
+
+def run_agent_tool_probe(work_root):
+    """resources.yaml with a non-CLI Agent tool name must probe as mode=agent_tool."""
+    from lib import capabilities, model_adapter
+
+    root = pathlib.Path(work_root) / "agent_tool"
+    root.mkdir(parents=True, exist_ok=True)
+    nested = root / "resources_nested.yaml"
+    nested.write_text(
+        "tools:\n  image_generation:\n    type: tool\n    name: image_generation\n  note: runtime\n",
+        encoding="utf-8",
+    )
+    scalar = root / "resources_scalar.yaml"
+    scalar.write_text("image_tool: generate_image\n", encoding="utf-8")
+    flow = root / "resources_flow.yaml"
+    flow.write_text("agent:\n  image_generation: {type: tool, name: image_generation}\n", encoding="utf-8")
+    cli = root / "resources_cli.yaml"
+    cli.write_text("image_generator: python3\nimage_model: test-generator\n", encoding="utf-8")
+    missing = root / "resources_missing.yaml"
+    missing.write_text("image_generator: definitely_missing_image_tool_xyz\n", encoding="utf-8")
+
+    nested_state = capabilities.probe(str(nested))
+    scalar_state = capabilities.probe(str(scalar))
+    flow_state = capabilities.probe(str(flow))
+    adapter_state = model_adapter.probe(str(nested))
+    cli_state = capabilities.probe(str(cli))
+    missing_state = capabilities.probe(str(missing))
+    probe_ok = (
+        nested_state.get("available") is True
+        and nested_state.get("mode") == "agent_tool"
+        and nested_state.get("tool") == "image_generation"
+        and nested_state.get("source") == str(nested)
+        and nested_state.get("reason") == "ok"
+        and scalar_state.get("mode") == "agent_tool"
+        and scalar_state.get("tool") == "generate_image"
+        and flow_state.get("mode") == "agent_tool"
+        and flow_state.get("tool") == "image_generation"
+        and adapter_state.get("available") is True
+        and adapter_state.get("mode") == "agent_tool"
+        and adapter_state.get("tool") == "image_generation"
+        and cli_state.get("available") is True
+        and cli_state.get("mode") == "cli"
+        and cli_state.get("tool") in ("python3", shutil.which("python3"))
+        and missing_state.get("available") is False
+        and missing_state.get("reason") == "resources_yaml_has_no_runnable_image_tool"
+    )
+    case_path = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    out_dir = root / "out_no_assets"
+    payload = run_case.run(str(case_path), out_dir, mode="model", resources=str(nested))
+    result = payload["result"]
+    no_assets_ok = (
+        payload["contract"]["status"] == "pass"
+        and result.get("status") == "ok"
+        and result.get("backend") == "vector_fallback"
+        and str(result.get("fallback_reason") or "").startswith("agent_tool_not_invoked")
+        and (result.get("capability") or {}).get("mode") == "agent_tool"
+        and result.get("validation_scope") == "vector_fallback"
+        and result.get("image_model_executed") is False
+        and result.get("style_validation_status") == "pass"
+        and any(str(item).startswith("agent_tool_requires_runtime_assets") for item in result.get("limits") or [])
+    )
+    ok = probe_ok and no_assets_ok
+    return {
+        "nested": {key: nested_state.get(key) for key in ("available", "mode", "tool", "source", "reason")},
+        "scalar": {key: scalar_state.get(key) for key in ("available", "mode", "tool")},
+        "flow": {key: flow_state.get(key) for key in ("available", "mode", "tool")},
+        "adapter": {key: adapter_state.get(key) for key in ("available", "mode", "tool")},
+        "cli_precedence": {key: cli_state.get(key) for key in ("available", "mode", "tool")},
+        "missing_cli": {key: missing_state.get(key) for key in ("available", "reason")},
+        "no_assets_run": {
+            "status": result.get("status"),
+            "backend": result.get("backend"),
+            "fallback_reason": result.get("fallback_reason"),
+            "validation_scope": result.get("validation_scope"),
+            "limits": result.get("limits"),
+            "pass": no_assets_ok,
+        },
+        "status_result": "pass" if ok else "fail",
+    }
+
+
+def run_model_asset_probe(work_root):
+    """A valid runtime PNG is embedded as <image> while vector nodes/arrows/text stay editable."""
+    from lib import svg_probe
+
+    root = (pathlib.Path(work_root) / "model_assets").resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    case_path = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    resources = root / "resources.yaml"
+    resources.write_text(
+        "tools:\n  image_generation:\n    type: tool\n    name: image_generation\n",
+        encoding="utf-8",
+    )
+    baseline_out = root / "baseline"
+    baseline = run_case.run(str(case_path), baseline_out, mode="vector")
+    baseline_result = baseline["result"]
+    baseline_by_id = {entry["figure_id"]: entry for entry in baseline_result.get("figures") or []}
+    baseline_style = json.loads((baseline_out / "style.json").read_text(encoding="utf-8"))
+    baseline_invariants = json.loads((baseline_out / "invariants.json").read_text(encoding="utf-8"))
+
+    assets_dir = root / "assets"
+    cell_png = _write_synthetic_png(assets_dir / "fig_1" / "A_CELL.png", rgba=(196, 36, 36, 255))
+    cluster_png = _write_synthetic_png(assets_dir / "fig_2" / "A_CLUSTER.png", rgba=(36, 120, 196, 255))
+    out_dir = root / "out"
+    record = _run_cli_case(
+        case_path,
+        out_dir,
+        [
+            "--mode",
+            "model",
+            "--resources",
+            str(resources),
+            "--model-assets",
+            str(assets_dir),
+        ],
+    )
+    result = record["result"]
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    calls_payload = json.loads((out_dir / "model_calls.json").read_text(encoding="utf-8"))
+    calls = calls_payload.get("calls") or []
+    manifest_calls = manifest.get("model_calls") or []
+    out_style = json.loads((out_dir / "style.json").read_text(encoding="utf-8"))
+    out_invariants = json.loads((out_dir / "invariants.json").read_text(encoding="utf-8"))
+
+    svg_facts = {}
+    svg_ok = True
+    for entry in result.get("figures") or []:
+        fid = entry["figure_id"]
+        svg_path = out_dir / entry["svg"]
+        text = svg_path.read_text(encoding="utf-8")
+        probe = svg_probe.probe(svg_path)
+        facts = {
+            "image_tags": text.count("<image "),
+            "text_tags": text.count("<text "),
+            "polyline_tags": text.count("<polyline "),
+            "path_tags": text.count("<path "),
+            "node_tags": text.count('class="node"'),
+            "href_ok": 'href="assets/model/%s/' % fid in text,
+            "nodes": len(probe["nodes"]),
+            "arrows": len(probe["arrows"]),
+            "symbols_by_node": {key: sorted(value) for key, value in probe["symbols_by_node"].items()},
+        }
+        svg_facts[fid] = facts
+        if not (
+            facts["image_tags"] >= 1
+            and facts["text_tags"] >= 1
+            and (facts["polyline_tags"] >= 1 or facts["path_tags"] >= 1)
+            and facts["node_tags"] == facts["nodes"]
+            and facts["href_ok"]
+            and facts["nodes"] == baseline_by_id[fid]["node_count"]
+            and facts["arrows"] == baseline_by_id[fid]["arrow_count"]
+        ):
+            svg_ok = False
+    call_ok = (
+        len(calls) == 2
+        and len(manifest_calls) == 2
+        and calls_payload.get("image_model_executed") is False
+        and calls_payload.get("model_tool_invoked") is False
+        and calls_payload.get("model_assets_embedded") is True
+        and calls_payload.get("model_execution_status") == "not_executed_assets_supplied"
+        and all(
+            isinstance(call.get("sha256"), str)
+            and len(call["sha256"]) == 64
+            and call.get("tool") == "image_generation"
+            and call.get("call_index") in (1, 2)
+            and call.get("saved_path")
+            and pathlib.Path(call["saved_path"]).is_file()
+            and hashlib.sha256(pathlib.Path(call["saved_path"]).read_bytes()).hexdigest() == call["sha256"]
+            and call.get("status") == "accepted"
+            for call in calls
+        )
+        and all(call.get("sha256") in (calls[0].get("sha256"), calls[1].get("sha256")) for call in manifest_calls)
+        and calls[0].get("sha256") == hashlib.sha256(cell_png.read_bytes()).hexdigest()
+        and calls[1].get("sha256") == hashlib.sha256(cluster_png.read_bytes()).hexdigest()
+    )
+    structure_ok = (
+        out_style == baseline_style
+        and out_invariants == baseline_invariants
+        and all(
+            entry.get("layout_signature") == baseline_by_id[entry["figure_id"]].get("layout_signature")
+            and entry.get("style_facts", {}).get("object_counts") == baseline_by_id[entry["figure_id"]]["style_facts"]["object_counts"]
+            for entry in result.get("figures") or []
+        )
+    )
+    audit_out = root / "png_audit_asset.json"
+    audit = subprocess.run(
+        [sys.executable, "-B", str(PACKAGE_ROOT / "png_audit.py"), "--out", str(out_dir), "--report", str(audit_out)],
+        cwd=str(PACKAGE_ROOT),
+        capture_output=True,
+        text=True,
+    )
+    png_audit_ok = audit.returncode == 0 and json.loads(audit_out.read_text(encoding="utf-8")).get("status") == "pass"
+    result_ok = (
+        record["exit_code"] == 0
+        and result.get("status") == "ok"
+        and (result.get("contract") or {}).get("status") == "pass"
+        and result.get("backend") == "model"
+        and result.get("model_execution_kind") == "agent_tool_asset_embedding"
+        and result.get("degradation_path") == "agent_tool_model_asset_svg"
+        and result.get("image_model_executed") is False
+        and result.get("model_tool_invoked") is False
+        and result.get("model_assets_embedded") is True
+        and result.get("model_execution_status") == "not_executed_assets_supplied"
+        and (result.get("image_model") or {}).get("executed") is False
+        and (result.get("image_model") or {}).get("assets_embedded") is True
+        and (result.get("image_model") or {}).get("execution_status") == "not_executed_assets_supplied"
+        and result.get("validation_scope") == "agent_tool_model_assets"
+        and result.get("validation_backend") == "svg_vector"
+        and result.get("model_backend_status") == "agent_tool_assets_accepted"
+        and result.get("style_validation_status") == "pass"
+        and (result.get("style_validation") or {}).get("image_model_executed") is False
+        and (result.get("model_gate") or {}).get("status") == "pass"
+        and (result.get("model_assets") or {}).get("accepted") is True
+        and (result.get("capability") or {}).get("mode") == "agent_tool"
+        and not result.get("limits")
+        and result.get("model_calls_file") == "model_calls.json"
+        and all(entry.get("producer") == "model_asset_embedding" for entry in result.get("figures") or [])
+    )
+    # Deterministic rerun: same SVG bytes with the same asset directory.
+    out_second = root / "out_second"
+    record_second = _run_cli_case(
+        case_path,
+        out_second,
+        ["--mode", "model", "--resources", str(resources), "--model-assets", str(assets_dir)],
+    )
+    deterministic = all(
+        (out_dir / "figures" / ("%s.svg" % entry["figure_id"])).read_bytes()
+        == (out_second / "figures" / ("%s.svg" % entry["figure_id"])).read_bytes()
+        for entry in result.get("figures") or []
+    ) and record_second["result"].get("style_validation_status") == "pass"
+
+    # Manifest-selected single asset + partial embedding (other figure stays vector).
+    partial_dir = root / "partial_assets"
+    partial_dir.mkdir(parents=True, exist_ok=True)
+    _write_synthetic_png(partial_dir / "fig_1" / "A_CELL.png", rgba=(120, 36, 196, 255))
+    partial_sha = hashlib.sha256((partial_dir / "fig_1" / "A_CELL.png").read_bytes()).hexdigest()
+    (partial_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "figure_id": "fig_1",
+                        "asset_id": "A_CELL",
+                        "png": "fig_1/A_CELL.png",
+                        "sha256": partial_sha,
+                        "tool": "runtime_image_tool",
+                        "call_index": 7,
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    partial_out = root / "partial_out"
+    partial_record = _run_cli_case(
+        case_path,
+        partial_out,
+        ["--mode", "model", "--resources", str(resources), "--model-assets", str(partial_dir)],
+    )
+    partial_result = partial_record["result"]
+    partial_calls = partial_result.get("model_calls") or []
+    partial_svgs = {
+        "fig_1": (partial_out / "figures" / "fig_1.svg").read_text(encoding="utf-8"),
+        "fig_2": (partial_out / "figures" / "fig_2.svg").read_text(encoding="utf-8"),
+    }
+    partial_ok = (
+        partial_record["exit_code"] == 0
+        and partial_result.get("status") == "ok"
+        and partial_result.get("backend") == "model"
+        and partial_result.get("image_model_executed") is False
+        and partial_result.get("model_assets_embedded") is True
+        and partial_result.get("model_execution_status") == "not_executed_assets_supplied"
+        and partial_result.get("style_validation_status") == "pass"
+        and len(partial_calls) == 1
+        and partial_calls[0].get("asset_id") == "A_CELL"
+        and partial_calls[0].get("tool") == "runtime_image_tool"
+        and partial_calls[0].get("call_index") == 7
+        and partial_calls[0].get("sha256") == partial_sha
+        and "<image " in partial_svgs["fig_1"]
+        and "<image " not in partial_svgs["fig_2"]
+        and 'class="node"' in partial_svgs["fig_2"]
+    )
+
+    # Hash mismatch and missing asset must degrade to pure vector with limits, without crashing.
+    bad_dir = root / "bad_hash"
+    bad_dir.mkdir(parents=True, exist_ok=True)
+    _write_synthetic_png(bad_dir / "fig_1" / "A_CELL.png")
+    (bad_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "figure_id": "fig_1",
+                        "asset_id": "A_CELL",
+                        "sha256": "0" * 64,
+                        "tool": "image_generation",
+                        "call_index": 1,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_out = root / "bad_hash_out"
+    bad_record = _run_cli_case(
+        case_path,
+        bad_out,
+        ["--mode", "model", "--resources", str(resources), "--model-assets", str(bad_dir)],
+    )
+    bad_result = bad_record["result"]
+    bad_ok = (
+        bad_record["exit_code"] == 0
+        and bad_result.get("status") == "ok"
+        and (bad_result.get("contract") or {}).get("status") == "pass"
+        and bad_result.get("backend") == "vector_fallback"
+        and "model_asset_hash_mismatch" in str(bad_result.get("fallback_reason") or "")
+        and any(str(item).startswith("model_asset_hash_mismatch") for item in bad_result.get("limits") or [])
+        and bad_result.get("validation_scope") == "vector_fallback"
+        and bad_result.get("model_backend_status") == "model_asset_rejected"
+        and bad_result.get("image_model_executed") is False
+        and bad_result.get("model_tool_invoked") is False
+        and bad_result.get("model_assets_embedded") is False
+        and bad_result.get("model_execution_status") == "not_executed_vector_fallback"
+        and bad_result.get("style_validation_status") == "pass"
+        and all("<image " not in svg.read_text(encoding="utf-8") for svg in (bad_out / "figures").glob("*.svg"))
+    )
+    missing_dir = root / "missing_asset"
+    missing_dir.mkdir(parents=True, exist_ok=True)
+    (missing_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "figure_id": "fig_1",
+                        "asset_id": "A_CELL",
+                        "sha256": "0" * 64,
+                        "tool": "image_generation",
+                        "call_index": 1,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    missing_out = root / "missing_out"
+    missing_record = _run_cli_case(
+        case_path,
+        missing_out,
+        ["--mode", "model", "--resources", str(resources), "--model-assets", str(missing_dir)],
+    )
+    missing_result = missing_record["result"]
+    missing_ok = (
+        missing_record["exit_code"] == 0
+        and missing_result.get("status") == "ok"
+        and missing_result.get("backend") == "vector_fallback"
+        and any(str(item).startswith("model_asset_missing") for item in missing_result.get("limits") or [])
+        and missing_result.get("image_model_executed") is False
+        and missing_result.get("model_assets_embedded") is False
+        and missing_result.get("model_execution_status") == "not_executed_vector_fallback"
+        and missing_result.get("style_validation_status") == "pass"
+        and all("<image " not in svg.read_text(encoding="utf-8") for svg in (missing_out / "figures").glob("*.svg"))
+    )
+
+    # Frozen snapshot: model asset run reuses frozen style and keeps structural signatures.
+    frozen_dir = root / "frozen"
+    freeze_out = root / "freeze_out"
+    freeze_record = _run_cli_case(
+        case_path,
+        freeze_out,
+        ["--mode", "vector", "--freeze", str(frozen_dir)],
+    )
+    frozen_out = root / "frozen_out"
+    frozen_record = _run_cli_case(
+        case_path,
+        frozen_out,
+        [
+            "--mode",
+            "model",
+            "--resources",
+            str(resources),
+            "--model-assets",
+            str(assets_dir),
+            "--frozen",
+            str(frozen_dir),
+        ],
+    )
+    frozen_result = frozen_record["result"]
+    frozen_ok = (
+        freeze_record["exit_code"] == 0
+        and frozen_record["exit_code"] == 0
+        and frozen_result.get("status") == "ok"
+        and frozen_result.get("backend") == "model"
+        and frozen_result.get("style_reused_from_frozen") is True
+        and frozen_result.get("style_validation_status") == "pass"
+        and all(
+            (entry or {}).get("match") is True
+            for entry in (json.loads((frozen_out / "manifest.json").read_text(encoding="utf-8")).get("frozen_layout_checks") or {}).values()
+        )
+    )
+
+    # Unknown asset slot and invalid PNG must degrade to pure vector without crashing.
+    unknown_dir = root / "unknown_slot_assets"
+    unknown_dir.mkdir(parents=True, exist_ok=True)
+    unknown_png = _write_synthetic_png(unknown_dir / "fig_1" / "A_CELL.png", rgba=(60, 140, 60, 255))
+    unknown_sha = hashlib.sha256(unknown_png.read_bytes()).hexdigest()
+    (unknown_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "figure_id": "fig_1",
+                        "asset_id": "A_CELL_UNKNOWN",
+                        "png": "fig_1/A_CELL.png",
+                        "sha256": unknown_sha,
+                        "tool": "image_generation",
+                        "call_index": 1,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    unknown_out = root / "unknown_slot_out"
+    unknown_record = _run_cli_case(
+        case_path,
+        unknown_out,
+        ["--mode", "model", "--resources", str(resources), "--model-assets", str(unknown_dir)],
+    )
+    unknown_result = unknown_record["result"]
+    unknown_ok = (
+        unknown_record["exit_code"] == 0
+        and unknown_result.get("status") == "ok"
+        and (unknown_result.get("contract") or {}).get("status") == "pass"
+        and unknown_result.get("backend") == "vector_fallback"
+        and "model_asset_unknown_asset" in str(unknown_result.get("fallback_reason") or "")
+        and any(str(item).startswith("model_asset_unknown_asset") for item in unknown_result.get("limits") or [])
+        and unknown_result.get("image_model_executed") is False
+        and unknown_result.get("model_tool_invoked") is False
+        and unknown_result.get("model_assets_embedded") is False
+        and unknown_result.get("model_execution_status") == "not_executed_vector_fallback"
+        and unknown_result.get("style_validation_status") == "pass"
+        and all("<image " not in svg.read_text(encoding="utf-8") for svg in (unknown_out / "figures").glob("*.svg"))
+    )
+
+    invalid_dir = root / "invalid_png_assets"
+    invalid_dir.mkdir(parents=True, exist_ok=True)
+    invalid_png = invalid_dir / "fig_1" / "A_CELL.png"
+    invalid_png.parent.mkdir(parents=True, exist_ok=True)
+    invalid_png.write_bytes(b"not a valid png payload for p4d")
+    invalid_sha = hashlib.sha256(invalid_png.read_bytes()).hexdigest()
+    (invalid_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {
+                        "figure_id": "fig_1",
+                        "asset_id": "A_CELL",
+                        "png": "fig_1/A_CELL.png",
+                        "sha256": invalid_sha,
+                        "tool": "image_generation",
+                        "call_index": 1,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    invalid_out = root / "invalid_png_out"
+    invalid_record = _run_cli_case(
+        case_path,
+        invalid_out,
+        ["--mode", "model", "--resources", str(resources), "--model-assets", str(invalid_dir)],
+    )
+    invalid_result = invalid_record["result"]
+    invalid_ok = (
+        invalid_record["exit_code"] == 0
+        and invalid_result.get("status") == "ok"
+        and (invalid_result.get("contract") or {}).get("status") == "pass"
+        and invalid_result.get("backend") == "vector_fallback"
+        and "model_asset_invalid_png" in str(invalid_result.get("fallback_reason") or "")
+        and any(str(item).startswith("model_asset_invalid_png") for item in invalid_result.get("limits") or [])
+        and invalid_result.get("image_model_executed") is False
+        and invalid_result.get("model_tool_invoked") is False
+        and invalid_result.get("model_assets_embedded") is False
+        and invalid_result.get("model_execution_status") == "not_executed_vector_fallback"
+        and invalid_result.get("style_validation_status") == "pass"
+        and all("<image " not in svg.read_text(encoding="utf-8") for svg in (invalid_out / "figures").glob("*.svg"))
+    )
+
+    # Copied output directory PNG audit: --out is the root; stale absolute manifest/result paths
+    # are rebased under --out and never allowed to point back at the original directory.
+    def run_copy_audit(out_path, tag):
+        report_path = root / ("png_audit_%s.json" % tag)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(PACKAGE_ROOT / "png_audit.py"),
+                "--out",
+                str(out_path),
+                "--report",
+                str(report_path),
+            ],
+            cwd=str(PACKAGE_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        return proc, json.loads(report_path.read_text(encoding="utf-8"))
+
+    def resolved_values(report):
+        values = []
+        for item in (report.get("resolved_paths") or {}).values():
+            if isinstance(item, dict):
+                values.extend(str(value) for value in item.values() if isinstance(value, str))
+        return values
+
+    copied_clean = root / "copied_clean"
+    shutil.copytree(out_dir, copied_clean)
+    clean_copy_proc, clean_copy_report = run_copy_audit(copied_clean, "copied_clean")
+    clean_copy_audited = [str(item) for item in clean_copy_report.get("audited_files") or []]
+    clean_copy_values = resolved_values(clean_copy_report)
+    clean_copy_ok = (
+        clean_copy_proc.returncode == 0
+        and clean_copy_report.get("status") == "pass"
+        and not (clean_copy_report.get("summary") or {}).get("failed")
+        and len(clean_copy_audited) == 2
+        and all(str(copied_clean) in item for item in clean_copy_audited)
+        and clean_copy_values
+        and all(str(copied_clean) in item for item in clean_copy_values)
+        and not any(str(out_dir) in item for item in clean_copy_audited + clean_copy_values)
+    )
+
+    copied_tamper = root / "copied_tamper"
+    shutil.copytree(out_dir, copied_tamper)
+    tamper_png = copied_tamper / "figures" / "fig_1.png"
+    from PIL import Image, ImageDraw
+
+    with Image.open(tamper_png) as handle:
+        tampered_image = handle.convert("RGB")
+    ImageDraw.Draw(tampered_image).rectangle([tampered_image.size[0] - 8, 0, tampered_image.size[0], 8], fill=(0, 0, 0))
+    tampered_image.save(tamper_png, format="PNG")
+    tamper_actual = hashlib.sha256(tamper_png.read_bytes()).hexdigest()
+    orig_result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    tamper_expected = next(
+        entry.get("png_sha256") for entry in orig_result.get("figures") or [] if entry.get("figure_id") == "fig_1"
+    )
+    tamper_proc, tamper_copy_report = run_copy_audit(copied_tamper, "copied_tamper")
+    tamper_copy_row = next((r for r in tamper_copy_report.get("rows") or [] if r.get("figure_id") == "fig_1"), {})
+    tamper_copy_failure = next((f for f in tamper_copy_report.get("failures") or [] if f.get("figure_id") == "fig_1"), {})
+    tamper_copy_audited = [str(item) for item in tamper_copy_report.get("audited_files") or []]
+    tamper_copy_values = resolved_values(tamper_copy_report)
+    tamper_copy_ok = (
+        tamper_proc.returncode == 1
+        and tamper_copy_report.get("status") == "fail"
+        and "fig_1" in (tamper_copy_report.get("summary") or {}).get("failed", [])
+        and tamper_copy_row.get("status") == "fail"
+        and tamper_copy_row.get("failure_reason") == "result_png_sha256 mismatch"
+        and "result_png_sha256" in (tamper_copy_row.get("failed_checks") or [])
+        and tamper_copy_failure.get("reason") == "result_png_sha256 mismatch"
+        and tamper_copy_failure.get("expected_sha256") == tamper_expected
+        and tamper_copy_failure.get("actual_sha256") == tamper_actual
+        and tamper_copy_failure.get("resolved_path") == str(tamper_png)
+        and str(tamper_png) in tamper_copy_audited
+        and any(str(copied_tamper) in item for item in tamper_copy_values)
+        and not any(str(out_dir) in item for item in tamper_copy_audited + tamper_copy_values)
+    )
+
+    copied_missing = root / "copied_missing"
+    shutil.copytree(out_dir, copied_missing)
+    missing_copy_png = copied_missing / "figures" / "fig_2.png"
+    missing_copy_png.unlink()
+    missing_copy_proc, missing_copy_report = run_copy_audit(copied_missing, "copied_missing")
+    missing_copy_failure = next((f for f in missing_copy_report.get("failures") or [] if f.get("figure_id") == "fig_2"), {})
+    missing_copy_ok = (
+        missing_copy_proc.returncode == 1
+        and missing_copy_report.get("status") == "fail"
+        and "fig_2" in (missing_copy_report.get("summary") or {}).get("failed", [])
+        and missing_copy_failure.get("reason") == "preview_missing"
+        and missing_copy_failure.get("resolved_path") == str(missing_copy_png)
+        and any(str(copied_missing) in item for item in resolved_values(missing_copy_report))
+    )
+
+    copied_other = root / "copied_other_paths"
+    shutil.copytree(out_dir, copied_other)
+    stale_prefix = "/stale/elsewhere/output"
+    for name in ("manifest.json", "result.json"):
+        json_path = copied_other / name
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+        for figure_entry in payload.get("figures") or []:
+            for key in ("svg", "png"):
+                value = figure_entry.get(key)
+                if isinstance(value, str) and value.startswith(str(out_dir)):
+                    figure_entry[key] = stale_prefix + value[len(str(out_dir)):]
+        json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    other_proc, other_report = run_copy_audit(copied_other, "copied_other_paths")
+    other_audited = [str(item) for item in other_report.get("audited_files") or []]
+    other_values = resolved_values(other_report)
+    other_paths_ok = (
+        other_proc.returncode == 0
+        and other_report.get("status") == "pass"
+        and not (other_report.get("summary") or {}).get("failed")
+        and len(other_audited) == 2
+        and all(str(copied_other) in item for item in other_audited)
+        and all(str(copied_other) in item for item in other_values)
+        and not any(stale_prefix in item for item in other_audited + other_values)
+    )
+
+    copied_relative = root / "copied_relative"
+    shutil.copytree(out_dir, copied_relative)
+    for name in ("manifest.json", "result.json"):
+        json_path = copied_relative / name
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+        for figure_entry in payload.get("figures") or []:
+            for key in ("svg", "png"):
+                value = figure_entry.get(key)
+                if isinstance(value, str):
+                    marker = "/%s/" % ("figures")
+                    if marker in value:
+                        figure_entry[key] = value.split(marker, 1)[1]
+                        figure_entry[key] = "figures/" + figure_entry[key]
+        json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    relative_proc, relative_report = run_copy_audit(copied_relative, "copied_relative")
+    relative_audited = [str(item) for item in relative_report.get("audited_files") or []]
+    relative_values = resolved_values(relative_report)
+    relative_ok = (
+        relative_proc.returncode == 0
+        and relative_report.get("status") == "pass"
+        and not (relative_report.get("summary") or {}).get("failed")
+        and len(relative_audited) == 2
+        and all(str(copied_relative) in item for item in relative_audited)
+        and all(str(copied_relative) in item for item in relative_values)
+        and sorted(pathlib.Path(item).name for item in relative_audited)
+        == sorted(pathlib.Path(item).name for item in clean_copy_audited)
+        and relative_report.get("status") == clean_copy_report.get("status")
+        and relative_report.get("summary", {}).get("failed") == clean_copy_report.get("summary", {}).get("failed")
+    )
+
+    copied_conflict = root / "copied_manifest_conflict"
+    shutil.copytree(out_dir, copied_conflict)
+    conflict_manifest_path = copied_conflict / "manifest.json"
+    conflict_manifest = json.loads(conflict_manifest_path.read_text(encoding="utf-8"))
+    for figure_entry in conflict_manifest.get("figures") or []:
+        if figure_entry.get("figure_id") == "fig_1":
+            figure_entry["png_sha256"] = "0" * 64
+    conflict_manifest_path.write_text(json.dumps(conflict_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    conflict_proc, conflict_report = run_copy_audit(copied_conflict, "copied_manifest_conflict")
+    conflict_failure = next((f for f in conflict_report.get("failures") or [] if f.get("figure_id") == "fig_1"), {})
+    conflict_ok = (
+        conflict_proc.returncode == 1
+        and conflict_report.get("status") == "fail"
+        and "fig_1" in (conflict_report.get("summary") or {}).get("failed", [])
+        and conflict_failure.get("reason") == "manifest_png_sha256 mismatch"
+        and "png_sha256_expectations_consistent" in (conflict_failure.get("failed_checks") or [])
+        and conflict_failure.get("resolved_path") == str(copied_conflict / "figures" / "fig_1.png")
+    )
+    copy_audit_ok = (
+        clean_copy_ok
+        and tamper_copy_ok
+        and missing_copy_ok
+        and other_paths_ok
+        and relative_ok
+        and conflict_ok
+    )
+
+    ok = (
+        svg_ok
+        and call_ok
+        and structure_ok
+        and png_audit_ok
+        and result_ok
+        and deterministic
+        and partial_ok
+        and bad_ok
+        and missing_ok
+        and unknown_ok
+        and invalid_ok
+        and copy_audit_ok
+        and frozen_ok
+    )
+    return {
+        "command": record["command"],
+        "status": result.get("status"),
+        "contract": (result.get("contract") or {}).get("status"),
+        "backend": result.get("backend"),
+        "model_execution_kind": result.get("model_execution_kind"),
+        "validation_scope": result.get("validation_scope"),
+        "validation_backend": result.get("validation_backend"),
+        "model_backend_status": result.get("model_backend_status"),
+        "image_model_executed": result.get("image_model_executed"),
+        "model_tool_invoked": result.get("model_tool_invoked"),
+        "model_assets_embedded": result.get("model_assets_embedded"),
+        "model_execution_status": result.get("model_execution_status"),
+        "style_validation_status": result.get("style_validation_status"),
+        "model_calls_count": len(calls),
+        "model_calls_file_sha256": result.get("model_calls_sha256"),
+        "svg_facts": svg_facts,
+        "structure_unchanged": structure_ok,
+        "model_calls_have_sha256": call_ok,
+        "png_audit_exit": audit.returncode,
+        "png_audit_pass": png_audit_ok,
+        "result_checks_pass": result_ok,
+        "deterministic": deterministic,
+        "manifest_single_asset": {
+            "status": partial_result.get("status"),
+            "backend": partial_result.get("backend"),
+            "calls": [
+                {
+                    "asset_id": call.get("asset_id"),
+                    "tool": call.get("tool"),
+                    "call_index": call.get("call_index"),
+                    "sha256": call.get("sha256"),
+                }
+                for call in partial_calls
+            ],
+            "pass": partial_ok,
+        },
+        "hash_mismatch_fallback": {
+            "status": bad_result.get("status"),
+            "backend": bad_result.get("backend"),
+            "fallback_reason": bad_result.get("fallback_reason"),
+            "validation_scope": bad_result.get("validation_scope"),
+            "model_backend_status": bad_result.get("model_backend_status"),
+            "limits": bad_result.get("limits"),
+            "pass": bad_ok,
+        },
+        "missing_asset_fallback": {
+            "status": missing_result.get("status"),
+            "backend": missing_result.get("backend"),
+            "limits": missing_result.get("limits"),
+            "pass": missing_ok,
+        },
+        "unknown_slot_fallback": {
+            "status": unknown_result.get("status"),
+            "backend": unknown_result.get("backend"),
+            "fallback_reason": unknown_result.get("fallback_reason"),
+            "limits": unknown_result.get("limits"),
+            "image_model_executed": unknown_result.get("image_model_executed"),
+            "model_assets_embedded": unknown_result.get("model_assets_embedded"),
+            "pass": unknown_ok,
+        },
+        "invalid_png_fallback": {
+            "status": invalid_result.get("status"),
+            "backend": invalid_result.get("backend"),
+            "fallback_reason": invalid_result.get("fallback_reason"),
+            "limits": invalid_result.get("limits"),
+            "image_model_executed": invalid_result.get("image_model_executed"),
+            "model_assets_embedded": invalid_result.get("model_assets_embedded"),
+            "pass": invalid_ok,
+        },
+        "copied_dir_png_audit": {
+            "clean_copy_rc": clean_copy_proc.returncode,
+            "clean_copy_status": clean_copy_report.get("status"),
+            "clean_copy_audited": clean_copy_audited,
+            "tamper_rc": tamper_proc.returncode,
+            "tamper_status": tamper_copy_report.get("status"),
+            "tamper_failed": (tamper_copy_report.get("summary") or {}).get("failed"),
+            "tamper_reason": tamper_copy_failure.get("reason"),
+            "tamper_expected_sha256": tamper_copy_failure.get("expected_sha256"),
+            "tamper_actual_sha256": tamper_copy_failure.get("actual_sha256"),
+            "tamper_resolved_path": tamper_copy_failure.get("resolved_path"),
+            "tamper_audited": tamper_copy_audited,
+            "missing_rc": missing_copy_proc.returncode,
+            "missing_status": missing_copy_report.get("status"),
+            "missing_failed": (missing_copy_report.get("summary") or {}).get("failed"),
+            "missing_reason": missing_copy_failure.get("reason"),
+            "other_paths_rc": other_proc.returncode,
+            "other_paths_status": other_report.get("status"),
+            "other_paths_audited": other_audited,
+            "relative_rc": relative_proc.returncode,
+            "relative_status": relative_report.get("status"),
+            "relative_audited": relative_audited,
+            "manifest_conflict_rc": conflict_proc.returncode,
+            "manifest_conflict_status": conflict_report.get("status"),
+            "manifest_conflict_reason": conflict_failure.get("reason"),
+            "all_pass": copy_audit_ok,
+        },
+        "frozen_reuse": {
+            "status": frozen_result.get("status"),
+            "backend": frozen_result.get("backend"),
+            "style_reused_from_frozen": frozen_result.get("style_reused_from_frozen"),
+            "style_validation_status": frozen_result.get("style_validation_status"),
+            "pass": frozen_ok,
+        },
+        "svg_checks_pass": svg_ok,
+        "status_result": "pass" if ok else "fail",
+    }
+
+
 def run_hidden_risk_probes(work_root):
     series_reuse = run_series_reuse_probe(work_root)
     figure_count = run_figure_count_probe(work_root)
@@ -1481,6 +2292,9 @@ def run_hidden_risk_probes(work_root):
     no_tool = run_no_tool_probe(work_root)
     model_gate = run_model_gate_probe(work_root)
     long_label = run_long_label_probe(work_root)
+    style_validation = run_style_validation_probe(work_root)
+    agent_tool = run_agent_tool_probe(work_root)
+    model_asset = run_model_asset_probe(work_root)
     probes = {
         "series_reuse": series_reuse,
         "figure_count_5": figure_count,
@@ -1491,6 +2305,9 @@ def run_hidden_risk_probes(work_root):
         "no_image_tool_fallback": no_tool,
         "model_gate_failures": model_gate,
         "long_label_stability": long_label,
+        "style_validation_and_external_model": style_validation,
+        "agent_tool_capability": agent_tool,
+        "model_asset_embedding": model_asset,
     }
     statuses = [
         series_reuse["status"],
@@ -1502,6 +2319,9 @@ def run_hidden_risk_probes(work_root):
         no_tool["status_result"],
         model_gate["status_result"],
         long_label["status_result"],
+        style_validation["status_result"],
+        agent_tool["status_result"],
+        model_asset["status_result"],
     ]
     return {
         "probes": probes,
@@ -1510,6 +2330,138 @@ def run_hidden_risk_probes(work_root):
             "passed": sum(1 for status in statuses if status == "pass"),
             "status": "pass" if all(status == "pass" for status in statuses) else "fail",
         },
+    }
+
+
+def run_style_validation_probe(work_root):
+    root = pathlib.Path(work_root) / "style_validation"
+    root.mkdir(parents=True, exist_ok=True)
+    case_path = SELFTEST_DIR / "cases" / "mock_2fig.json"
+    vector_out = root / "vector_out"
+    vector_record = _run_cli_case(case_path, vector_out)
+    vector_result = vector_record["result"]
+    consistency = json.loads((vector_out / "consistency_report.json").read_text(encoding="utf-8"))
+    consistency_sv = consistency.get("style_validation") or {}
+    vector_ok = (
+        vector_record["exit_code"] == 0
+        and vector_result.get("status") == "ok"
+        and vector_result.get("style_validation_status") == "pass"
+        and vector_result.get("validation_scope") == "vector_fallback"
+        and vector_result.get("validation_backend") == "svg_vector"
+        and vector_result.get("image_model_executed") is False
+        and vector_result.get("model_backend_status") == "not_available"
+        and consistency_sv.get("status") == "pass"
+        and consistency_sv.get("scope") == "vector_fallback"
+        and int(consistency_sv.get("checks_total") or 0) > 0
+        and consistency_sv.get("checks_failed") == 0
+        and bool(consistency_sv.get("layout_signatures"))
+        and all(row.get("status") == "pass" for row in consistency_sv.get("layout_signatures") or [])
+        and any((cat or {}).get("checks") for cat in (consistency_sv.get("categories") or {}).values())
+    )
+    model_dir = root / "external_model"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    for svg in sorted((vector_out / "figures").glob("*.svg")):
+        (model_dir / svg.name).write_bytes(svg.read_bytes())
+    ext_out = root / "external_out"
+    ext_result = run_case.run(str(case_path), str(ext_out), model_dir=str(model_dir))["result"]
+    ext_manifest = json.loads((ext_out / "manifest.json").read_text(encoding="utf-8"))
+    ext_ok = (
+        ext_result.get("status") == "ok"
+        and ext_result.get("backend") == "model"
+        and ext_result.get("model_execution_kind") == "external_model_artifact"
+        and ext_result.get("degradation_path") == "external_image_model_svg"
+        and ext_result.get("validation_scope") == "external_model_artifact"
+        and ext_result.get("validation_backend") == "svg_vector"
+        and ext_result.get("image_model_executed") is False
+        and ext_result.get("model_backend_status") == "external_artifact_accepted"
+        and ext_result.get("style_validation_status") == "pass"
+        and (ext_result.get("model_gate") or {}).get("status") == "pass"
+        and ext_manifest.get("external_model_artifact") is True
+    )
+    # Invalid external artefact must be rejected with the existing vector fallback.
+    bad_dir = root / "bad_model"
+    bad_dir.mkdir(parents=True, exist_ok=True)
+    for svg in sorted((vector_out / "figures").glob("*.svg")):
+        (bad_dir / svg.name).write_bytes(svg.read_bytes())
+    first_svg = sorted(bad_dir.glob("*.svg"))[0]
+    first_svg.write_text(
+        first_svg.read_text(encoding="utf-8").replace(
+            "</svg>", '<rect x="0" y="0" width="1" height="1" fill="#123456"/></svg>'
+        ),
+        encoding="utf-8",
+    )
+    bad_out = root / "bad_out"
+    bad_result = run_case.run(str(case_path), str(bad_out), model_dir=str(bad_dir))["result"]
+    bad_ok = (
+        bad_result.get("status") == "ok"
+        and bad_result.get("backend") == "vector_fallback"
+        and "external_model_output_" in str(bad_result.get("fallback_reason") or "")
+        and any(str(item).startswith("external_model_output_rejected") for item in bad_result.get("limits") or [])
+        and bad_result.get("style_validation_status") == "pass"
+        and bad_result.get("validation_scope") == "vector_fallback"
+    )
+    # Tamper a rendered vector output: the same audit must report fail.
+    tamper_out = root / "tamper_out"
+    shutil.rmtree(tamper_out, ignore_errors=True)
+    shutil.copytree(vector_out, tamper_out)
+    # Relocate recorded absolute paths so the audit reads the tampered copy.
+    for name in ("manifest.json", "result.json"):
+        copied = tamper_out / name
+        if copied.exists():
+            copied.write_text(
+                copied.read_text(encoding="utf-8").replace(str(vector_out), str(tamper_out)),
+                encoding="utf-8",
+            )
+    tamper_svg = sorted((tamper_out / "figures").glob("*.svg"))[0]
+    tamper_svg.write_text(
+        tamper_svg.read_text(encoding="utf-8").replace("</svg>", '<rect x="0" y="0" width="1" height="1" fill="#123456"/></svg>'),
+        encoding="utf-8",
+    )
+    tamper_report = style_check.check(
+        str(case_path), str(tamper_out), report_path=str(root / "tamper_diff_report.json")
+    )
+    tamper_ok = (
+        tamper_report.get("status") == "fail"
+        and (tamper_report.get("style_validation") or {}).get("status") == "fail"
+        and int((tamper_report.get("style_validation") or {}).get("checks_failed") or 0) > 0
+    )
+    ok = vector_ok and ext_ok and bad_ok and tamper_ok
+    return {
+        "vector_fallback": {
+            "status": vector_result.get("status"),
+            "style_validation_status": vector_result.get("style_validation_status"),
+            "validation_scope": vector_result.get("validation_scope"),
+            "validation_backend": vector_result.get("validation_backend"),
+            "image_model_executed": vector_result.get("image_model_executed"),
+            "model_backend_status": vector_result.get("model_backend_status"),
+            "consistency_checks_total": consistency_sv.get("checks_total"),
+            "consistency_checks_failed": consistency_sv.get("checks_failed"),
+            "categories": sorted((consistency_sv.get("categories") or {}).keys()),
+            "pass": vector_ok,
+        },
+        "external_model_artifact": {
+            "status": ext_result.get("status"),
+            "backend": ext_result.get("backend"),
+            "model_execution_kind": ext_result.get("model_execution_kind"),
+            "validation_scope": ext_result.get("validation_scope"),
+            "style_validation_status": ext_result.get("style_validation_status"),
+            "image_model_executed": ext_result.get("image_model_executed"),
+            "model_backend_status": ext_result.get("model_backend_status"),
+            "pass": ext_ok,
+        },
+        "invalid_artifact_fallback": {
+            "backend": bad_result.get("backend"),
+            "fallback_reason": bad_result.get("fallback_reason"),
+            "style_validation_status": bad_result.get("style_validation_status"),
+            "pass": bad_ok,
+        },
+        "tampered_vector_reports_fail": {
+            "status": tamper_report.get("status"),
+            "style_validation_status": (tamper_report.get("style_validation") or {}).get("status"),
+            "failed_checks": (tamper_report.get("style_validation") or {}).get("checks_failed"),
+            "pass": tamper_ok,
+        },
+        "status_result": "pass" if ok else "fail",
     }
 
 
@@ -1660,6 +2612,9 @@ def main(argv=None):
                     "font_fallback_chain": hidden_risk_probes["probes"]["font_fallback_chain"]["status_result"],
                     "model_object_count_retry": hidden_risk_probes["probes"]["model_object_count_retry"]["status_result"],
                     "no_image_tool_fallback": hidden_risk_probes["probes"]["no_image_tool_fallback"]["status_result"],
+                    "style_validation_and_external_model": hidden_risk_probes["probes"]["style_validation_and_external_model"]["status_result"],
+                    "agent_tool_capability": hidden_risk_probes["probes"]["agent_tool_capability"]["status_result"],
+                    "model_asset_embedding": hidden_risk_probes["probes"]["model_asset_embedding"]["status_result"],
                 },
                 "reconciliation": report["reconciliation"],
                 "report": args.report,

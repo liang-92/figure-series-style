@@ -6,19 +6,20 @@ different decoder (Pillow), compares the IHDR header against the decoded image,
 checks the canvas against the SVG `width`/`height`, and verifies that the
 `result.json` figure entries point at both the SVG and the PNG.
 
-It deliberately does not rasterise the SVG: G01 must run on a Linux container
+It deliberately does not rasterise the SVG: the audit runs on a Linux container
 where Edge and the host fonts do not exist.  A second renderer is useful for
 visual fidelity, but it cannot be a submission-time dependency.  Blank,
 truncated, wrong-size or mis-registered previews are still caught here.
 
-Path handling: `manifest.json` records platform paths such as
-`/app/output/figures/fig_1.png`, while `result.json` records paths relative to
-the output directory.  When a recorded path does not exist on this machine the
-auditor maps it under `--out` (the `/app/output/...` suffix is appended to
-`--out`), so a copied output directory can be audited in place without
-rewriting any JSON.  Missing, undecodable or tampered previews never raise a
-bare traceback: they are reported in `failures` / `errors` with the offending
-asset path and the run exits non-zero.
+Path handling: `--out` is always the audit root.  Every recorded PNG/SVG path
+is normalised under the current `--out` directory; absolute paths recorded by
+another output directory are never read from their stale location.  Instead,
+the path tail relative to the output root (for example `figures/fig_1.png` or
+`assets/...`) is mapped into `--out`, so copied output directories are audited
+in place without rewriting JSON and stale absolute paths cannot bypass the
+hash checks.  Missing, undecodable or tampered previews never raise a bare
+traceback: they are reported in `failures` / `errors` with the offending
+resolved path, expected/actual SHA-256 and the run exits non-zero.
 
 Usage:
     python png_audit.py --out out/ [--report out/png_audit.json]
@@ -28,7 +29,9 @@ Exit codes: 0 all previews readable and registered, 1 otherwise
 import argparse
 import hashlib
 import json
+import os
 import pathlib
+import re
 import struct
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent
@@ -58,42 +61,64 @@ def ihdr(path):
     }
 
 
-def _resolve_asset(value, out_dir):
-    """Map a recorded manifest path onto a local file under `out_dir`.
+def _is_within(path, root):
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
 
-    When `out_dir` is given it wins: a recorded `/app/output/...` path is always
-    rebased to `<out_dir>/...` (so a stale `/app/output` left by another run can
-    never be audited instead of the copied `--out` tree); `/app/output/x.png`
-    becomes `<out_dir>/x.png` and a relative path is looked up under `out_dir`
-    (then `out_dir/figures`).  An absolute path without an `output` anchor is
-    used as-is when it exists (tamper-test directories copy the tree and rewrite
-    paths), otherwise looked up by basename under `out_dir/figures`.
-    The returned path may not exist; callers check `is_file()`.
+
+def _resolve_asset(value, out_dir):
+    """Resolve a recorded manifest path strictly inside the current `out_dir`.
+
+    `out_dir` is the audit root and wins for every record.  A relative path is
+    joined to `out_dir` (and rejected if it escapes); an absolute path inside
+    `out_dir` is kept; a stale absolute path outside `out_dir` is never read:
+    its tail relative to an output root (`figures/...`, `assets/...`, or the
+    basename as a last resort) is rebased under `out_dir`.  The returned path
+    may not exist; callers check `is_file()` and report a missing failure.
     """
     if not value:
         return None
-    recorded = pathlib.Path(str(value))
-    if recorded.is_absolute():
-        parts = recorded.parts
-        anchors = [index for index, part in enumerate(parts) if part == "output"]
-        if anchors:
-            rel = pathlib.Path(*parts[anchors[-1] + 1:])
-            direct = out_dir / rel
-            if direct.exists():
-                return direct
-            in_figures = out_dir / "figures" / recorded.name
-            if in_figures.exists():
-                return in_figures
-            return direct
-        if recorded.exists():
-            return recorded
-        in_figures = out_dir / "figures" / recorded.name
-        return in_figures if in_figures.exists() else recorded
-    direct = out_dir / recorded
-    if direct.exists():
-        return direct
-    in_figures = out_dir / "figures" / recorded.name
-    return in_figures if in_figures.exists() else direct
+    raw = str(value).strip().replace("\\", "/")
+    if not raw:
+        return None
+    out_root = pathlib.Path(os.path.abspath(str(out_dir)))
+    is_absolute = raw.startswith("/") or bool(re.match(r"^[A-Za-z]:/", raw))
+    if not is_absolute:
+        parts = [part for part in raw.split("/") if part not in ("", ".")]
+        if not parts:
+            return out_root
+        candidate = pathlib.Path(os.path.normpath(str(out_root.joinpath(*parts))))
+        if not _is_within(candidate, out_root):
+            return out_root / "__invalid_relative_path__"
+        return candidate
+    if raw.startswith("/"):
+        candidate = pathlib.Path(os.path.normpath(raw))
+        if _is_within(candidate, out_root):
+            return candidate
+    parts = [part for part in raw.split("/") if part not in ("", ".")]
+    if parts and re.match(r"^[A-Za-z]:$", parts[0]):
+        parts = parts[1:]
+    tail_parts = None
+    for marker in ("figures", "assets"):
+        indexes = [index for index, part in enumerate(parts) if part == marker]
+        if indexes:
+            tail_parts = parts[indexes[-1]:]
+            break
+    if tail_parts is None:
+        for marker in ("output", "out"):
+            indexes = [index for index, part in enumerate(parts) if part == marker]
+            if indexes and indexes[-1] + 1 < len(parts):
+                tail_parts = parts[indexes[-1] + 1:]
+                break
+    if not tail_parts:
+        tail_parts = parts[-1:]
+    candidate = pathlib.Path(os.path.normpath(str(out_root.joinpath(*tail_parts))))
+    if not _is_within(candidate, out_root):
+        return out_root / "__invalid_external_path__"
+    return candidate
 
 
 def _ink_bbox(image):
@@ -181,6 +206,11 @@ def _svg_content_bbox(svg_path):
             for index in range(0, len(points) - 1, 2):
                 xs.append(points[index])
                 ys.append(points[index + 1])
+        elif tag == "image":
+            x, y = number(element.get("x")), number(element.get("y"))
+            w, h = number(element.get("width")), number(element.get("height"))
+            if w > 0 and h > 0:
+                add(x, y, x + w, y + h)
     if not xs or not ys:
         return None
     return [min(xs), min(ys), max(xs), max(ys)]
@@ -212,19 +242,24 @@ def _write_report(report_path, report):
 def audit(out_dir, report_path=None):
     from PIL import Image
 
-    out_dir = pathlib.Path(out_dir)
+    out_dir = pathlib.Path(os.path.abspath(str(out_dir)))
     report_path = pathlib.Path(report_path) if report_path else out_dir / "png_audit.json"
     errors = []
     failures = []
     rows = []
+    audited_files = []
+    resolved_paths = {}
 
     def empty_report(note):
         return {
             "out": str(out_dir),
+            "audit_root": str(out_dir),
             "renderer_dependency": "none",
             "rows": rows,
             "failures": failures,
             "errors": errors,
+            "audited_files": audited_files,
+            "resolved_paths": resolved_paths,
             "summary": {
                 "figures": len(rows),
                 "passed": 0,
@@ -291,6 +326,10 @@ def audit(out_dir, report_path=None):
         raw_png = entry.get("png")
         svg_path = _resolve_asset(raw_svg, out_dir)
         png_path = _resolve_asset(raw_png, out_dir)
+        resolved_paths[figure_id if figure_id is not None else "figure_%d" % len(rows)] = {
+            "svg": str(svg_path) if svg_path else None,
+            "png": str(png_path) if png_path else None,
+        }
         row = {
             "figure_id": figure_id,
             "svg": raw_svg,
@@ -308,10 +347,12 @@ def audit(out_dir, report_path=None):
                     "resolved_path": str(png_path) if png_path else None,
                     "asset_kind": "png",
                     "reason": "preview_missing",
-                    "detail": "PNG preview file not found",
+                    "detail": "PNG preview file not found under --out",
                 }
             )
             continue
+        if str(png_path) not in audited_files:
+            audited_files.append(str(png_path))
         try:
             header = ihdr(png_path)
             if header.get("error"):
@@ -353,6 +394,9 @@ def audit(out_dir, report_path=None):
             svg_size_error = "svg file not found"
 
         result_entry = result_by_id.get(figure_id) or {}
+        result_expected = result_entry.get("png_sha256")
+        manifest_expected = entry.get("png_sha256")
+        actual_sha256 = header.get("sha256")
         row.update(
             {
                 "pillow_size": list(image.size),
@@ -363,8 +407,17 @@ def audit(out_dir, report_path=None):
                 "svg_size": [svg_width, svg_height],
                 "result_svg": result_entry.get("svg"),
                 "result_png": result_entry.get("png"),
-                "result_png_sha256": result_entry.get("png_sha256"),
-                "png_sha256_matches_result": result_entry.get("png_sha256") == header.get("sha256"),
+                "result_png_sha256": result_expected,
+                "manifest_png_sha256": manifest_expected,
+                "expected_png_sha256": result_expected if result_expected is not None else manifest_expected,
+                "actual_png_sha256": actual_sha256,
+                "png_sha256_matches_result": result_expected == actual_sha256,
+                "png_sha256_matches_manifest": True if manifest_expected is None else manifest_expected == actual_sha256,
+                "png_sha256_expectations_consistent": (
+                    manifest_expected is None
+                    or result_expected is None
+                    or manifest_expected == result_expected
+                ),
             }
         )
         try:
@@ -387,32 +440,53 @@ def audit(out_dir, report_path=None):
             "png_registration": registered,
             "result_lists_both_paths": bool(row["result_svg"]) and bool(row["result_png"]),
             "result_png_sha256": row["png_sha256_matches_result"],
+            "manifest_png_sha256": row["png_sha256_matches_manifest"],
+            "png_sha256_expectations_consistent": row["png_sha256_expectations_consistent"],
         }
         failed_checks = sorted(name for name, ok in checks.items() if not ok)
         row["checks"] = checks
         row["failed_checks"] = failed_checks
         row["status"] = "pass" if not failed_checks else "fail"
         if failed_checks:
+            reason_parts = []
+            if not checks["result_png_sha256"]:
+                reason_parts.append("result_png_sha256 mismatch")
+            if not checks["manifest_png_sha256"]:
+                reason_parts.append("manifest_png_sha256 mismatch")
+            if not checks["png_sha256_expectations_consistent"]:
+                reason_parts.append("png_sha256_expectation_conflict")
+            primary_reason = reason_parts[0] if reason_parts else "check_failed"
+            row["failure_reason"] = primary_reason
             failure = {
                 "figure_id": figure_id,
-                "asset": raw_png if ({"png_registration", "result_png_sha256", "ihdr_matches_pillow", "svg_size_matches_png", "ink_present"} & set(failed_checks)) else (raw_svg or raw_png),
+                "asset": raw_png if ({"png_registration", "result_png_sha256", "manifest_png_sha256", "png_sha256_expectations_consistent", "ihdr_matches_pillow", "svg_size_matches_png", "ink_present"} & set(failed_checks)) else (raw_svg or raw_png),
                 "resolved_path": str(png_path),
                 "asset_kind": "png",
-                "reason": "check_failed",
+                "reason": primary_reason,
+                "failure_reason": primary_reason,
                 "failed_checks": failed_checks,
+                "expected_sha256": row["expected_png_sha256"],
+                "actual_sha256": actual_sha256,
+                "result_expected_sha256": result_expected,
+                "manifest_expected_sha256": manifest_expected,
             }
             if svg_size_error is not None:
                 failure["svg_error"] = svg_size_error
             failures.append(failure)
+        else:
+            row["failure_reason"] = None
         rows.append(row)
 
     passed = sum(1 for row in rows if row.get("status") == "pass")
     report = {
         "out": str(out_dir),
+        "audit_root": str(out_dir),
         "renderer_dependency": "none",
         "rows": rows,
         "failures": failures,
         "errors": errors,
+        "audited_files": audited_files,
+        "resolved_paths": resolved_paths,
         "summary": {
             "figures": len(rows),
             "passed": passed,
@@ -439,6 +513,8 @@ def main(argv=None):
             "out": args.out,
             "rows": [],
             "failures": [],
+            "audited_files": [],
+            "resolved_paths": {},
             "errors": [
                 {
                     "code": "png_audit_exception",

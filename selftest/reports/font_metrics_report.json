@@ -1,38 +1,58 @@
 {
   "backend": {
-    "backend": "freetype:msyh.ttc",
-    "path": "C:/Windows/Fonts/msyh.ttc"
+    "backend": "freetype:NotoSansCJK-Regular.ttc",
+    "path": "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "resolution": {
+      "requested_stack": [
+        "Source Han Sans SC",
+        "Noto Sans CJK SC",
+        "Microsoft YaHei",
+        "Helvetica",
+        "Arial",
+        "sans-serif"
+      ],
+      "resolved_family": "Noto Sans CJK SC",
+      "resolved_path": "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+      "fallback_level": "requested",
+      "backend": "freetype:NotoSansCJK-Regular.ttc",
+      "tried": [
+        "C:/Windows/Fonts/SourceHanSansSC-Regular.otf",
+        "/usr/share/fonts/opentype/source-han-sans/SourceHanSansSC-Regular.otf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+      ],
+      "basis": "requested family file exists: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+    }
   },
   "glyphs": [
     {
       "text": "W",
       "table_px": 13.597,
-      "real_px": 13.0,
-      "ratio": 0.9561
+      "real_px": 11.406,
+      "ratio": 0.8389
     },
     {
       "text": "M",
       "table_px": 13.063,
-      "real_px": 13.0,
-      "ratio": 0.9952
+      "real_px": 10.562,
+      "ratio": 0.8085
     },
     {
       "text": "WWWW",
       "table_px": 54.386,
-      "real_px": 52.0,
-      "ratio": 0.9561
+      "real_px": 45.625,
+      "ratio": 0.8389
     },
     {
       "text": "MMMM",
       "table_px": 52.254,
-      "real_px": 52.0,
-      "ratio": 0.9951
+      "real_px": 42.25,
+      "ratio": 0.8086
     },
     {
       "text": "AVATAR",
       "table_px": 54.786,
-      "real_px": 50.969,
-      "ratio": 0.9303
+      "real_px": 45.469,
+      "ratio": 0.8299
     },
     {
       "text": "中文全角字符测试",
@@ -43,38 +63,38 @@
     {
       "text": "10^{6}",
       "table_px": 42.256,
-      "real_px": 42.0,
-      "ratio": 0.9939
+      "real_px": 37.656,
+      "ratio": 0.8911
     },
     {
       "text": "1×10^{6} 个细胞/mL",
       "table_px": 129.701,
-      "real_px": 128.0,
-      "ratio": 0.9869
+      "real_px": 123.969,
+      "ratio": 0.9558
     },
     {
       "text": "37 °C",
       "table_px": 34.791,
-      "real_px": 34.0,
-      "ratio": 0.9773
+      "real_px": 30.453,
+      "ratio": 0.8753
     },
     {
       "text": "± SD",
       "table_px": 32.925,
-      "real_px": 32.0,
-      "ratio": 0.9719
+      "real_px": 32.594,
+      "ratio": 0.9899
     },
     {
       "text": "pH 7.4",
       "table_px": 42.256,
-      "real_px": 41.0,
-      "ratio": 0.9703
+      "real_px": 38.484,
+      "ratio": 0.9107
     },
     {
       "text": "μL·min^{-1}",
       "table_px": 76.914,
-      "real_px": 73.0,
-      "ratio": 0.9491
+      "real_px": 72.453,
+      "ratio": 0.942
     },
     {
       "text": "（含，标点。）",
@@ -85,315 +105,315 @@
     {
       "text": "Tumour-infiltrating CD8+ T",
       "table_px": 176.623,
-      "real_px": 168.984,
-      "ratio": 0.9567
+      "real_px": 160.766,
+      "ratio": 0.9102
     }
   ],
-  "max_real_over_table": 0.9952,
-  "mean_real_over_table": 0.9707,
+  "max_real_over_table": 0.9899,
+  "mean_real_over_table": 0.8964,
   "coefficient_used": 1.0,
   "coefficient_basis": "real font: FreeType advance, safety=1.0; no font: per-character worst-width table summed character by character, no global multiplier",
   "fallback_per_char_table": true,
   "coefficient_sufficient": true,
   "margins": [
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_1",
       "node": "n1",
       "box_w": 124.0,
-      "label_w": 63.98,
-      "margin_px": 60.02,
-      "margin_ratio": 0.484
+      "label_w": 63.75,
+      "margin_px": 60.25,
+      "margin_ratio": 0.486
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_1",
       "node": "n2",
       "box_w": 124.0,
-      "label_w": 65.0,
-      "margin_px": 59.0,
-      "margin_ratio": 0.476
+      "label_w": 64.61,
+      "margin_px": 59.39,
+      "margin_ratio": 0.479
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_1",
       "node": "n3",
       "box_w": 124.0,
-      "label_w": 63.98,
-      "margin_px": 60.02,
-      "margin_ratio": 0.484
+      "label_w": 63.75,
+      "margin_px": 60.25,
+      "margin_ratio": 0.486
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_1",
       "node": "n4",
       "box_w": 124.0,
-      "label_w": 76.0,
-      "margin_px": 48.0,
-      "margin_ratio": 0.387
+      "label_w": 74.25,
+      "margin_px": 49.75,
+      "margin_ratio": 0.401
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_2",
       "node": "m1",
       "box_w": 124.0,
-      "label_w": 43.0,
-      "margin_px": 81.0,
-      "margin_ratio": 0.653
+      "label_w": 39.56,
+      "margin_px": 84.44,
+      "margin_ratio": 0.681
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_2",
       "node": "m2",
       "box_w": 124.0,
-      "label_w": 62.98,
-      "margin_px": 61.02,
-      "margin_ratio": 0.492
+      "label_w": 61.86,
+      "margin_px": 62.14,
+      "margin_ratio": 0.501
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_2",
       "node": "m3",
       "box_w": 124.0,
-      "label_w": 78.98,
-      "margin_px": 45.02,
-      "margin_ratio": 0.363
+      "label_w": 78.59,
+      "margin_px": 45.41,
+      "margin_ratio": 0.366
     },
     {
-      "case": "g01-mock-2fig",
+      "case": "mock-2fig",
       "figure": "fig_2",
       "node": "m4",
       "box_w": 124.0,
-      "label_w": 61.0,
-      "margin_px": 63.0,
-      "margin_ratio": 0.508
+      "label_w": 59.98,
+      "margin_px": 64.02,
+      "margin_ratio": 0.516
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_a",
       "node": "a1",
       "box_w": 124.0,
-      "label_w": 41.0,
-      "margin_px": 83.0,
+      "label_w": 41.05,
+      "margin_px": 82.95,
       "margin_ratio": 0.669
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_a",
       "node": "a2",
-      "box_w": 133.0,
-      "label_w": 89.0,
-      "margin_px": 44.0,
-      "margin_ratio": 0.331
+      "box_w": 124.0,
+      "label_w": 61.5,
+      "margin_px": 62.5,
+      "margin_ratio": 0.504
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_a",
       "node": "a3",
-      "box_w": 133.0,
-      "label_w": 89.0,
-      "margin_px": 44.0,
-      "margin_ratio": 0.331
+      "box_w": 124.0,
+      "label_w": 61.5,
+      "margin_px": 62.5,
+      "margin_ratio": 0.504
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_a",
       "node": "a4",
       "box_w": 124.0,
-      "label_w": 59.0,
-      "margin_px": 65.0,
-      "margin_ratio": 0.524
+      "label_w": 60.12,
+      "margin_px": 63.88,
+      "margin_ratio": 0.515
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_a",
       "node": "a5",
       "box_w": 124.0,
-      "label_w": 68.0,
-      "margin_px": 56.0,
-      "margin_ratio": 0.452
+      "label_w": 68.44,
+      "margin_px": 55.56,
+      "margin_ratio": 0.448
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_b",
       "node": "b1",
-      "box_w": 139.98,
-      "label_w": 95.98,
+      "box_w": 138.81,
+      "label_w": 94.81,
       "margin_px": 44.0,
-      "margin_ratio": 0.314
+      "margin_ratio": 0.317
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_b",
       "node": "b2",
       "box_w": 124.0,
-      "label_w": 50.0,
-      "margin_px": 74.0,
-      "margin_ratio": 0.597
+      "label_w": 49.67,
+      "margin_px": 74.33,
+      "margin_ratio": 0.599
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_b",
       "node": "b3",
-      "box_w": 125.0,
-      "label_w": 81.0,
+      "box_w": 125.19,
+      "label_w": 81.19,
       "margin_px": 44.0,
-      "margin_ratio": 0.352
+      "margin_ratio": 0.351
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_b",
       "node": "b4",
       "box_w": 124.0,
-      "label_w": 67.0,
-      "margin_px": 57.0,
-      "margin_ratio": 0.46
+      "label_w": 68.5,
+      "margin_px": 55.5,
+      "margin_ratio": 0.448
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_c",
       "node": "c1",
       "box_w": 124.0,
-      "label_w": 72.0,
-      "margin_px": 52.0,
-      "margin_ratio": 0.419
+      "label_w": 66.16,
+      "margin_px": 57.84,
+      "margin_ratio": 0.466
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_c",
       "node": "c2",
       "box_w": 124.0,
-      "label_w": 77.98,
-      "margin_px": 46.02,
-      "margin_ratio": 0.371
+      "label_w": 76.59,
+      "margin_px": 47.41,
+      "margin_ratio": 0.382
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_c",
       "node": "c3",
       "box_w": 124.0,
-      "label_w": 77.98,
-      "margin_px": 46.02,
-      "margin_ratio": 0.371
+      "label_w": 76.59,
+      "margin_px": 47.41,
+      "margin_ratio": 0.382
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_c",
       "node": "c4",
       "box_w": 124.0,
-      "label_w": 61.0,
-      "margin_px": 63.0,
-      "margin_ratio": 0.508
+      "label_w": 59.98,
+      "margin_px": 64.02,
+      "margin_ratio": 0.516
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_c",
       "node": "c5",
-      "box_w": 147.0,
-      "label_w": 103.0,
-      "margin_px": 44.0,
-      "margin_ratio": 0.299
+      "box_w": 124.0,
+      "label_w": 62.02,
+      "margin_px": 61.98,
+      "margin_ratio": 0.5
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_c",
       "node": "c6",
-      "box_w": 128.98,
-      "label_w": 84.98,
-      "margin_px": 44.0,
-      "margin_ratio": 0.341
+      "box_w": 124.0,
+      "label_w": 48.28,
+      "margin_px": 75.72,
+      "margin_ratio": 0.611
     },
     {
-      "case": "g01-mock-4fig",
+      "case": "mock-4fig",
       "figure": "fig_d",
       "node": "d1",
-      "box_w": 132.0,
-      "label_w": 88.0,
-      "margin_px": 44.0,
-      "margin_ratio": 0.333
-    },
-    {
-      "case": "g01-mock-4fig",
-      "figure": "fig_d",
-      "node": "d2",
-      "box_w": 124.0,
-      "label_w": 79.0,
-      "margin_px": 45.0,
-      "margin_ratio": 0.363
-    },
-    {
-      "case": "g01-mock-4fig",
-      "figure": "fig_d",
-      "node": "d3",
-      "box_w": 130.0,
-      "label_w": 86.0,
+      "box_w": 130.08,
+      "label_w": 86.08,
       "margin_px": 44.0,
       "margin_ratio": 0.338
     },
     {
-      "case": "g01-mock-long-label",
+      "case": "mock-4fig",
+      "figure": "fig_d",
+      "node": "d2",
+      "box_w": 124.0,
+      "label_w": 78.33,
+      "margin_px": 45.67,
+      "margin_ratio": 0.368
+    },
+    {
+      "case": "mock-4fig",
+      "figure": "fig_d",
+      "node": "d3",
+      "box_w": 129.66,
+      "label_w": 85.66,
+      "margin_px": 44.0,
+      "margin_ratio": 0.339
+    },
+    {
+      "case": "mock-long-label",
       "figure": "fig_long",
       "node": "L1",
-      "box_w": 184.0,
-      "label_w": 142.0,
+      "box_w": 140.47,
+      "label_w": 98.47,
       "margin_px": 42.0,
-      "margin_ratio": 0.228
+      "margin_ratio": 0.299
     },
     {
-      "case": "g01-mock-long-label",
+      "case": "mock-long-label",
       "figure": "fig_long",
       "node": "L2",
-      "box_w": 169.0,
-      "label_w": 127.0,
+      "box_w": 142.17,
+      "label_w": 100.17,
       "margin_px": 42.0,
-      "margin_ratio": 0.249
+      "margin_ratio": 0.295
     },
     {
-      "case": "g01-mock-long-label",
+      "case": "mock-long-label",
       "figure": "fig_long",
       "node": "L3",
-      "box_w": 160.0,
-      "label_w": 118.0,
-      "margin_px": 42.0,
-      "margin_ratio": 0.263
+      "box_w": 124.0,
+      "label_w": 61.69,
+      "margin_px": 62.31,
+      "margin_ratio": 0.503
     },
     {
-      "case": "g01-mock-long-label",
+      "case": "mock-long-label",
       "figure": "fig_long",
       "node": "L4",
-      "box_w": 146.0,
-      "label_w": 104.0,
+      "box_w": 137.08,
+      "label_w": 95.08,
       "margin_px": 42.0,
-      "margin_ratio": 0.288
+      "margin_ratio": 0.306
     },
     {
-      "case": "g01-mock-long-label",
+      "case": "mock-long-label",
       "figure": "fig_long",
       "node": "L5",
-      "box_w": 182.0,
-      "label_w": 140.0,
+      "box_w": 141.09,
+      "label_w": 99.09,
       "margin_px": 42.0,
-      "margin_ratio": 0.231
+      "margin_ratio": 0.298
     },
     {
-      "case": "g01-mock-long-label",
+      "case": "mock-long-label",
       "figure": "fig_long",
       "node": "L6",
-      "box_w": 174.0,
-      "label_w": 132.0,
+      "box_w": 138.0,
+      "label_w": 96.0,
       "margin_px": 42.0,
-      "margin_ratio": 0.241
+      "margin_ratio": 0.304
     }
   ],
   "tightest": {
-    "case": "g01-mock-long-label",
+    "case": "mock-long-label",
     "figure": "fig_long",
-    "node": "L1",
-    "box_w": 184.0,
-    "label_w": 142.0,
+    "node": "L2",
+    "box_w": 142.17,
+    "label_w": 100.17,
     "margin_px": 42.0,
-    "margin_ratio": 0.228
+    "margin_ratio": 0.295
   },
   "min_margin_px": 42.0,
-  "min_margin_ratio": 0.228
+  "min_margin_ratio": 0.295
 }

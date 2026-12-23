@@ -368,6 +368,24 @@ def check(case_path, out_dir, report_path=None, frozen_dir=None):
         )
     )
 
+    for figure_report in manifest["figures"]:
+        figure_id = figure_report["figure_id"]
+        expected_sig = (invariant_by_id.get(figure_id) or {}).get("layout_signature")
+        actual_sig = figure_report.get("layout_signature")
+        if expected_sig and actual_sig and expected_sig == actual_sig:
+            checks.append(
+                _ok("figure:%s/layout_signature" % figure_id, expected_sig, actual_sig)
+            )
+        else:
+            checks.append(
+                _fail(
+                    "figure:%s/layout_signature" % figure_id,
+                    expected_sig,
+                    actual_sig,
+                    {"reason": "layout_signature_missing_or_mismatch"},
+                )
+            )
+
     if frozen_dir:
         frozen_path = pathlib.Path(frozen_dir) / "style.json"
         frozen_assets_path = pathlib.Path(frozen_dir) / "asset_map.json"
@@ -423,9 +441,162 @@ def check(case_path, out_dir, report_path=None, frozen_dir=None):
         },
         "status": "pass" if not failed else "fail",
     }
+    report["style_validation"] = summarize_style_validation(
+        report,
+        scope="standalone_style_check",
+        backend="svg_vector",
+        image_model_executed=False,
+        model_backend_status="not_applicable",
+        reason="style_consistency_checks_%s:standalone_style_check" % ("passed" if report["status"] == "pass" else "failed"),
+        manifest=manifest,
+        invariants=invariants,
+    )
     report_path = pathlib.Path(report_path) if report_path else out_dir / "diff_report.json"
     spec.write_json(report_path, report)
     return report
+
+
+_PER_FIGURE_STYLE_SUFFIXES = {
+    "palette",
+    "stroke_widths",
+    "font_family",
+    "font_family_integrity",
+    "font_size_ladder",
+}
+_PER_FIGURE_STRUCTURE_SUFFIXES = {
+    "orientation",
+    "canvas_size",
+    "panel_order",
+    "node_count_per_panel",
+    "relations",
+    "object_counts",
+    "node_ids",
+    "labels_present",
+    "label_fit",
+}
+
+
+def _style_check_category(name):
+    if name.startswith("figure:"):
+        suffix = name.split("/", 1)[1] if "/" in name else name
+        if suffix in _PER_FIGURE_STYLE_SUFFIXES:
+            return "figure_style_attributes"
+        if suffix == "layout_signature":
+            return "layout_signature"
+        if suffix in _PER_FIGURE_STRUCTURE_SUFFIXES:
+            return "structure_and_layout"
+        return "other"
+    if name.startswith("series/object:") or name == "series/shared_objects":
+        return "object_cross_figure"
+    if name.startswith("global/"):
+        return "global_style"
+    if name.startswith("ids/"):
+        return "ids_three_way"
+    if name in ("palette_delta_e", "output/font_family_integrity"):
+        return "palette_and_output"
+    if name.startswith("frozen/"):
+        return "frozen_style"
+    return "other"
+
+
+def summarize_style_validation(
+    report,
+    scope,
+    backend,
+    image_model_executed,
+    model_backend_status,
+    reason,
+    audit_report=None,
+    manifest=None,
+    invariants=None,
+    status_override=None,
+):
+    """Build per-check expected/actual/status evidence for the style audit.
+
+    The same function is used for vector fallback, controlled generator,
+    image-model and external-artifact outputs; only the declared scope fields
+    differ. The status is always derived from actual checks (never a fixed
+    placeholder).
+    """
+    categories = {}
+    checks_out = []
+    for check in report.get("checks") or []:
+        name = str(check.get("name"))
+        category = _style_check_category(name)
+        item = {
+            "name": name,
+            "category": category,
+            "status": check.get("status"),
+            "expected": check.get("expected"),
+            "actual": check.get("actual"),
+        }
+        if check.get("detail") is not None:
+            item["detail"] = check.get("detail")
+        checks_out.append(item)
+        bucket = categories.setdefault(category, {"status": "pass", "total": 0, "passed": 0, "failed": 0, "failed_names": [], "checks": []})
+        bucket["total"] += 1
+        budget = bucket["checks"]
+        budget.append({key: item[key] for key in ("name", "status", "expected", "actual") if key in item})
+        if item["status"] == "pass":
+            bucket["passed"] += 1
+        else:
+            bucket["failed"] += 1
+            bucket["failed_names"].append(name)
+            bucket["status"] = "fail"
+    failed_checks = [item for item in checks_out if item["status"] != "pass"]
+    derived_status = "pass" if (report.get("status") == "pass" and not failed_checks) else "fail"
+    if status_override in ("pass", "fail"):
+        derived_status = status_override
+    layout_rows = []
+    if manifest and invariants:
+        invariant_by_id = {entry.get("figure_id"): entry for entry in invariants.get("figures") or []}
+        manifest_by_id = {entry.get("figure_id"): entry for entry in manifest.get("figures") or []}
+        consistency_sigs = ((audit_report or {}).get("summary") or {}).get("layout_signatures") or {}
+        for figure_id in sorted(set(invariant_by_id) | set(manifest_by_id)):
+            expected_sig = (invariant_by_id.get(figure_id) or {}).get("layout_signature")
+            actual_sig = (manifest_by_id.get(figure_id) or {}).get("layout_signature")
+            consistency_sig = consistency_sigs.get(figure_id)
+            consistent = bool(
+                expected_sig
+                and actual_sig
+                and expected_sig == actual_sig
+                and (consistency_sig is None or consistency_sig == actual_sig)
+            )
+            layout_rows.append(
+                {
+                    "figure_id": figure_id,
+                    "expected": expected_sig,
+                    "actual": actual_sig,
+                    "consistency_report": consistency_sig,
+                    "status": "pass" if consistent else "fail",
+                }
+            )
+    if any(row["status"] == "fail" for row in layout_rows):
+        derived_status = "fail"
+    audit_failed = [
+        item.get("parameter")
+        for item in (audit_report or {}).get("deviations") or []
+        if item.get("status") == "fail"
+    ]
+    return {
+        "status": derived_status,
+        "scope": scope,
+        "backend": backend,
+        "image_model_executed": bool(image_model_executed),
+        "model_backend_status": model_backend_status,
+        "reason": reason,
+        "checks_total": len(checks_out),
+        "checks_passed": len(checks_out) - len(failed_checks),
+        "checks_failed": len(failed_checks),
+        "failed_names": [item["name"] for item in failed_checks],
+        "categories": categories,
+        "layout_signatures": layout_rows,
+        "audit": {
+            "consistency_status": (audit_report or {}).get("status"),
+            "failed_parameters": audit_failed,
+        },
+        "checks": checks_out,
+    }
 
 
 def main(argv=None):

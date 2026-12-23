@@ -100,6 +100,19 @@ def write_png(figure_plan, style, path):
         elif kind == "polyline":
             points = [(px * scale, py * scale) for px, py in primitive["points"]]
             draw.line(points, fill=stroke, width=max(1, int(round(stroke_width))), joint="curve")
+        elif kind == "image":
+            asset_path = primitive.get("path")
+            if asset_path and pathlib.Path(asset_path).is_file():
+                from PIL import Image
+                asset = Image.open(asset_path).convert("RGBA")
+                width_px = max(1, int(round(primitive["w"] * scale)))
+                height_px = max(1, int(round(primitive["h"] * scale)))
+                asset = asset.resize((width_px, height_px), Image.LANCZOS)
+                image.paste(
+                    asset,
+                    (int(round(primitive["x"] * scale)), int(round(primitive["y"] * scale))),
+                    asset,
+                )
         elif kind == "text":
             anchor = "ls"
             if primitive.get("anchor") == "middle":
@@ -150,7 +163,7 @@ def _png_color(value):
 def render_svg_png_pillow(svg_path, png_path, width, height):
     """Best-effort pure-Pillow preview when no SVG raster backend is installed.
 
-    It covers the basic shapes and text used by organizer schematics; complex
+    It covers the basic shapes and text used by schematic figures; complex
     effects are intentionally ignored in this fallback.  Never raises.
     """
     try:
@@ -207,6 +220,27 @@ def render_svg_png_pillow(svg_path, png_path, width, height):
                         draw.polygon(points, fill=fill, outline=stroke)
                     else:
                         draw.line(points, fill=stroke, width=max(stroke_width, 1) if stroke else 1)
+                return
+            if tag == "image":
+                href = (
+                    element.get("href")
+                    or element.get("{http://www.w3.org/1999/xlink}href")
+                    or element.get("data-href")
+                    or ""
+                )
+                if href and not href.startswith("data:"):
+                    asset_path = pathlib.Path(href)
+                    if not asset_path.is_absolute():
+                        asset_path = pathlib.Path(svg_path).parent / asset_path
+                    if asset_path.is_file():
+                        from PIL import Image
+                        asset = Image.open(asset_path).convert("RGBA")
+                        x = int(round(float(element.get("x") or 0)))
+                        y = int(round(float(element.get("y") or 0)))
+                        w_px = max(1, int(round(float(element.get("width") or asset.width))))
+                        h_px = max(1, int(round(float(element.get("height") or asset.height))))
+                        asset = asset.resize((w_px, h_px), Image.LANCZOS)
+                        image.paste(asset, (x, y), asset)
                 return
             if tag == "text":
                 text = "".join(element.itertext()).strip()

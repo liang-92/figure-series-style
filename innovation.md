@@ -17,7 +17,7 @@
 
 **基础做法**：SVG 用一套代码画，PNG 用另一套（或另一次模型生成），两者靠人眼保证一致。
 
-**我们的做法**：`layout_engine.py` 输出扁平的 primitives 列表（rect/circle/polygon/line/polyline/text），
+**我们的做法**：`layout_engine.py` 输出扁平的 primitives 列表（rect/circle/polygon/line/polyline/text/image），
 `svg_writer.py` 与 `png_writer.py` 各自只是这份列表的序列化器。因此预览不会偏离矢量文件，
 而 `style_check.py` 的探针读的是 SVG 文件本身——检查对象与交付对象是同一个文件，
 不存在"检查通过但交付品不同"的缝隙。

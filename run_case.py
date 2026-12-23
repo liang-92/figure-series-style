@@ -142,7 +142,7 @@ def _append_report_check(report, check, out_dir):
 
 
 def _relpath(path, out_dir):
-    """Platform output paths are relative to /app/output, never host absolute paths."""
+    """Output paths are relative to out_dir, never host absolute paths."""
     if not path:
         return None
     try:
@@ -370,6 +370,13 @@ def _svg_content_bbox(path):
             for index in range(0, len(numbers) - 1, 2):
                 xs.append(numbers[index])
                 ys.append(numbers[index + 1])
+        elif tag == "image":
+            x = _svg_num(element.get("x"), 0.0)
+            y = _svg_num(element.get("y"), 0.0)
+            w = _svg_num(element.get("width"), 0.0)
+            h = _svg_num(element.get("height"), 0.0)
+            if w > 0 and h > 0:
+                add(x, y, x + w, y + h)
     if not xs or not ys:
         return None
     return [min(xs), min(ys), max(xs), max(ys)]
@@ -567,7 +574,7 @@ def _input_keys(raw):
 
     The returned map is deliberately one level deep: every top-level key gets a
     type, and objects/lists also get their immediate child keys or length. This
-    is the evidence a reviewer can use when the platform's case schema differs
+    is the evidence a reviewer can use when the caller's case schema differs
     from the synthetic sample.
     """
     if not isinstance(raw, dict):
@@ -702,7 +709,7 @@ def _resolve_manifest_path(base, name):
 
 
 def run_manifest_mode(raw, case_path, out_dir):
-    """Fallback for an organizer manifest that ships SVGs but no structured case.
+    """Fallback for a manifest that ships SVGs but no structured case.
 
     The skill cannot invent object IDs, assets or a style contract from an
     arbitrary SVG. It still has to deliver every figure as SVG + PNG and a
@@ -821,7 +828,7 @@ def run_manifest_mode(raw, case_path, out_dir):
         "limits": [
             "manifest_input_without_structured_case",
             "figures_copied_without_style_rewrite",
-            "model_path_not_executed",
+            "structured_style_checks_not_applicable",
         ]
         + (["manifest_missing_figure_skipped"] if degraded else []),
         "anomalies": anomalies,
@@ -1036,6 +1043,8 @@ def run(
     freeze_to=None,
     generator=None,
     resources=None,
+    model_dir=None,
+    model_assets=None,
     case_id_override=None,
 ):
     try:
@@ -1073,6 +1082,8 @@ def run(
             freeze_to=freeze_to,
             generator=generator,
             resources=resources,
+            model_dir=model_dir,
+            model_assets=model_assets,
         )
         manifest["case_id_provenance"] = case_id_provenance
         if case_id_provenance["overridden"]:
@@ -1189,17 +1200,66 @@ def run(
             len(anomalies),
             ", ".join(sorted({str(item.get("code")) for item in anomalies})),
         )
-    if manifest.get("backend") == "model" and manifest.get("model_calls") and not manifest.get("generator_override"):
-        style_validation_status = "pass" if audit_report.get("status") == "pass" and style_dimension.get("status") == "pass" else "fail"
-        style_validation_reason = "real_image_model_path_style_audit"
-    elif manifest.get("model_calls"):
-        style_validation_status = "INCONCLUSIVE"
-        style_validation_reason = "controlled_stub_generator_not_real_image_model"
+    capability_mode = (manifest.get("capability") or {}).get("mode")
+    if manifest.get("model_asset_embedding") and manifest.get("backend") == "model":
+        if capability_mode == "agent_tool":
+            validation_scope = "agent_tool_model_assets"
+            model_backend_status = "agent_tool_assets_accepted"
+        else:
+            validation_scope = "model_asset_embedding"
+            model_backend_status = "model_assets_accepted"
+        validation_backend = "svg_vector"
+    elif manifest.get("external_model_artifact"):
+        validation_scope = "external_model_artifact"
+        validation_backend = "svg_vector"
+        model_backend_status = "external_artifact_accepted"
+    elif manifest.get("backend") == "model":
+        if manifest.get("generator_override"):
+            validation_scope = "controlled_generator"
+            validation_backend = "svg_vector"
+            model_backend_status = "generator_override"
+        else:
+            validation_scope = "image_model"
+            validation_backend = "image_model_svg"
+            model_backend_status = "executed"
     else:
-        style_validation_status = "INCONCLUSIVE"
-        style_validation_reason = "no_real_image_model_path:%s" % (
-            manifest.get("fallback_reason") or manifest.get("backend") or "vector_only"
+        validation_scope = "vector_fallback"
+        validation_backend = "svg_vector"
+        model_assets_state = manifest.get("model_assets") or {}
+        if model_assets_state.get("requested") or model_assets_state.get("found_any"):
+            model_backend_status = "model_asset_rejected"
+        else:
+            model_backend_status = "not_available"
+    image_model_executed = bool(manifest.get("image_model_executed"))
+    style_validation_status = (
+        "pass"
+        if (
+            report.get("status") == "pass"
+            and audit_report.get("status") == "pass"
+            and style_dimension.get("status") == "pass"
         )
+        else "fail"
+    )
+    style_validation_reason = "style_consistency_checks_%s:%s" % (
+        "passed" if style_validation_status == "pass" else "failed",
+        validation_scope,
+    )
+    style_validation = style_check.summarize_style_validation(
+        report,
+        scope=validation_scope,
+        backend=validation_backend,
+        image_model_executed=image_model_executed,
+        model_backend_status=model_backend_status,
+        reason=style_validation_reason,
+        audit_report=audit_report,
+        manifest=manifest,
+        invariants=json.loads((pathlib.Path(out_dir) / "invariants.json").read_text(encoding="utf-8")),
+        status_override=style_validation_status,
+    )
+    audit["consistency_report"]["style_validation"] = style_validation
+    spec.write_json(pathlib.Path(out_dir) / "consistency_report.json", audit["consistency_report"])
+    report["style_validation"] = style_validation
+    spec.write_json(pathlib.Path(out_dir) / "diff_report.json", report)
 
     result = {
         "case_id": resolved_case_id,
@@ -1216,8 +1276,13 @@ def run(
         "image_model_executed": manifest.get("image_model_executed"),
         "model_tool_invoked": manifest.get("model_tool_invoked"),
         "image_model": manifest.get("image_model"),
+        "validation_scope": validation_scope,
+        "validation_backend": validation_backend,
+        "model_backend_status": model_backend_status,
         "style_validation_status": style_validation_status,
         "style_validation_reason": style_validation_reason,
+        "style_validation": style_validation,
+        "style_validation_evidence": "consistency_report.json#style_validation",
         "local_strict_score": None,
         "figures": [],
         "dimensions": dimensions,
@@ -1236,6 +1301,12 @@ def run(
         "frozen_layout_checks": manifest.get("frozen_layout_checks") or {},
         "capability": manifest["capability"],
         "model_calls": manifest["model_calls"],
+        "model_calls_file": manifest.get("model_calls_file"),
+        "model_calls_sha256": manifest.get("model_calls_sha256"),
+        "model_asset_embedding": bool(manifest.get("model_asset_embedding")),
+        "model_assets_embedded": bool(manifest.get("model_assets_embedded")),
+        "model_execution_status": manifest.get("model_execution_status"),
+        "model_assets": manifest.get("model_assets") or {},
         "model_retry": manifest.get("model_retry") or {},
         "model_gate": manifest.get("model_gate"),
         "output_contract": _echo_output_contract(raw, out_dir, manifest["figures"]),
@@ -1265,6 +1336,8 @@ def run(
                 "node_count": entry["node_count"],
                 "arrow_count": entry["arrow_count"],
                 "png_source": entry.get("png_source"),
+                "producer": entry.get("producer"),
+                "model_assets": entry.get("model_assets") or [],
                 "layout_signature": entry.get("layout_signature"),
                 "object_binding": entry.get("object_binding"),
                 "object_binding_signature": entry.get("object_binding_signature"),
@@ -1339,6 +1412,16 @@ def main(argv=None):
     parser.add_argument("--generator", default=None)
     parser.add_argument("--resources", default=None)
     parser.add_argument(
+        "--model-dir",
+        default=None,
+        help="external directory of generated <figure_id>.svg artefacts to validate against frozen style/invariants",
+    )
+    parser.add_argument(
+        "--model-assets",
+        default=None,
+        help="directory holding runtime image-tool PNG assets (<figure_id>/<asset_id>.png or manifest); auto-discovers /app/work/model_assets",
+    )
+    parser.add_argument(
         "--case-id",
         default=None,
         help="case_id to write into result.json when the harness assigns an id that differs from case.json",
@@ -1354,6 +1437,8 @@ def main(argv=None):
         freeze_to=args.freeze,
         generator=args.generator,
         resources=args.resources,
+        model_dir=args.model_dir,
+        model_assets=args.model_assets,
         case_id_override=args.case_id,
     )
     dimensions = payload["result"]["dimensions"]

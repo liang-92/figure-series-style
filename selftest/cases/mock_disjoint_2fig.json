@@ -1,5 +1,5 @@
 {
-  "case_id": "g01-mock-disjoint",
+  "case_id": "mock-disjoint",
   "task": "series_unify",
   "canvas": {
     "width_px": 1180,

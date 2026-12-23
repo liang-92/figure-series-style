@@ -1,5 +1,5 @@
 {
-  "case_id": "g01-negative-duplicate-node",
+  "case_id": "negative-duplicate-node",
   "task": "series_unify",
   "canvas": {"width_px": 900, "height_px": 520, "orientation": "landscape"},
   "figures": [

@@ -146,6 +146,17 @@ def _element(primitive):
             ("stroke-width", num(primitive.get("stroke_width", 0))),
         ] + data
         return "<polyline " + _attrs(pairs) + "/>"
+    if kind == "image":
+        pairs = [
+            ("class", cls),
+            ("href", primitive["href"]),
+            ("x", num(primitive["x"])),
+            ("y", num(primitive["y"])),
+            ("width", num(primitive["w"])),
+            ("height", num(primitive["h"])),
+            ("preserveAspectRatio", "xMidYMid meet"),
+        ] + data
+        return "<image " + _attrs(pairs) + "/>"
     if kind == "text":
         pairs = [
             ("class", cls),

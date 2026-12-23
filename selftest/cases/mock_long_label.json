@@ -1,5 +1,5 @@
 {
-  "case_id": "g01-mock-long-label",
+  "case_id": "mock-long-label",
   "task": "series_unify",
   "canvas": {
     "width_px": 1120,

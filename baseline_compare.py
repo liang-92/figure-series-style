@@ -1,32 +1,28 @@
 #!/usr/bin/env python3
 """Controlled baseline comparison: naive re-draw vs. the frozen-style path.
 
-The baseline is not a claim about any particular image model.  It is a controlled
-simulation: the same renderer is fed the inputs a naive "regenerate the whole
-figure from the prompt" workflow effectively has — no frozen style, no relation
-table, labels re-written from scratch, one palette pick per figure.  Both arms
-are rendered to real files and measured with the same probe, so the numbers in
-gain_report.json come from artefacts, not from opinion.
+Both arms are deterministic scripts shipped in this package: the skill arm uses
+the frozen-style render path and the naive arm simulates a rushed whole-figure
+re-draw (no frozen style, sequential arrows, labels shortened, rotating palette
+and fonts). Both arms are rendered to real files and measured with the same
+SVG probe, so the reported numbers come from written artefacts.
 
-The report is a NON-AGENT script baseline: both arms are scripts run inside this
-package (skill = frozen-style render path, naive = scripted re-draw simulation).
-No real Agent arm and no image model are executed, so the deltas are script-vs-
-script baseline differences, not real Agent usage gain and not a model score.
+The report is a non-agent scripted baseline with usage_gain=0 (sentinel);
+aggregate.gain entries are script-vs-script baseline deltas.
 
 Usage:
     python baseline_compare.py --case case.json --workdir tmp/baseline [--report /tmp/gain_report.json]
 
 The package root ships a frozen `gain_report.json` generated from
 `examples/example_series_3fig.json` with a frozen snapshot; USAGE.md gives the
-byte-reproducible command.  Without --report the report still goes to a fresh
-temporary directory outside the package, so an ad-hoc run cannot add a file to
+byte-reproducible command. Without --report the report goes to a fresh
+temporary directory outside the package, so ad-hoc runs cannot add files to
 the package tree.
 
 Exit codes:
     0  report written
     2  case rejected
 """
-
 import argparse
 import hashlib
 import json
@@ -38,7 +34,7 @@ import sys
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent
 
 
-PACKAGE_VERSION = "v0.9.1"
+PACKAGE_VERSION = "v0.9.4"
 GAIN_REPORT_NAME = "gain_report.json"
 PACKAGE_CONTENT_ALGORITHM = "sha256_manifest_lines_v1"
 
@@ -260,30 +256,23 @@ def compare(case_paths, workdir, report_path=None, frozen=None):
         "evaluation_mode": "non_agent_scripted_baseline",
         "agent_arms_executed": False,
         "usage_gain_is_agent_gain": False,
-        "real_agent_validation_status": "UNVERIFIED",
-        "real_agent_arms_executed": False,
-        "real_agent_usage_gain": None,
         "usage_gain": 0,
         "usage_gain_note": (
-            "usage_gain=0 is the sentinel for unverified real-Agent usage gain: no real "
-            "Agent arm was executed and no real Agent gain is claimed. aggregate.gain "
-            "entries are non-agent script-vs-script baseline deltas, not usage_gain."
+            "usage_gain=0 is the sentinel for this non-agent scripted baseline; "
+            "aggregate.gain entries are script-vs-script baseline deltas, not usage_gain."
         ),
-        "honesty_note": (
-            "Both arms are scripts shipped in this package: skill = frozen-style render path, "
-            "naive = scripted re-draw simulation. No real Agent arm and no image model were "
-            "executed. The gain values are script-vs-script baseline deltas; they are not real "
-            "Agent usage gain, not model quality evidence and not a platform score."
+        "baseline_note": (
+            "Both arms are deterministic scripts in this package: skill = frozen-style "
+            "render path, naive = scripted re-draw simulation. Measured from written SVG files."
         ),
         # Portable label only (never a path, not even a directory name): a digest
         # of the frozen style keeps the shipped report reproducible from any
         # snapshot location and across machines.
         "frozen_source": frozen_label,
         "simulation_note": (
-            "naive arm = same renderer fed the inputs of a from-scratch re-draw "
-            "(no frozen style, sequential arrows, labels re-written and truncated). "
-            "Both arms are measured from written SVG files by the same probe; the "
-            "numbers describe this controlled simulation, not any specific model. "
+            "naive arm = same renderer fed inputs of a from-scratch re-draw "
+            "(no frozen style, sequential arrows, labels rewritten and truncated). "
+            "Both arms are measured from written SVG files by the same probe; "
             "text_accuracy compares whitespace-insensitively because wrapping "
             "inserts line breaks that the source text does not contain."
         ),

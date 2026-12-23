@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Contract guard: validate result.json against output_contract before shipping.
 
-The platform rejects an incomplete result.json outright, so this runs before any
+The caller rejects an incomplete result.json outright, so this runs before any
 cosmetic judgement.  Missing or mistyped fields exit non-zero.
 
 Usage:

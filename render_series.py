@@ -16,7 +16,10 @@ Exit codes:
 import argparse
 import hashlib
 import json
+import os
 import pathlib
+import re
+import struct
 import sys
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent
@@ -472,6 +475,425 @@ def _write_vector_figures(case, style, symbol_by_object, figures_dir, want_png, 
     return reports
 
 
+
+DEFAULT_MODEL_ASSET_DIRS = (
+    "/app/work/model_assets",
+    "/input/model_assets",
+)
+MODEL_ASSET_MANIFEST_NAMES = ("manifest.json", "model_assets.json", "model_manifest.json")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _safe_asset_filename(value):
+    text = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value or "asset")).strip("._")
+    return (text or "asset") + ".png"
+
+
+def _model_asset_dir(explicit=None):
+    checked = []
+    if explicit:
+        path = pathlib.Path(str(explicit)).expanduser()
+        checked.append(str(path))
+        if path.is_dir():
+            return path, checked
+        return None, checked
+    env_path = os.environ.get("FIGURE_MODEL_ASSETS")
+    candidates = []
+    if env_path:
+        candidates.append(pathlib.Path(env_path).expanduser())
+    candidates.extend(pathlib.Path(name) for name in DEFAULT_MODEL_ASSET_DIRS)
+    for candidate in candidates:
+        checked.append(str(candidate))
+        if candidate.is_dir():
+            return candidate, checked
+    return None, checked
+
+
+def _manifest_entries(path):
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - malformed manifest becomes a recorded error
+        return None, "model_asset_manifest_invalid:%s" % exc
+    if isinstance(raw, list):
+        return raw, None
+    if isinstance(raw, dict):
+        for key in ("assets", "entries", "items", "model_assets", "files"):
+            value = raw.get(key)
+            if isinstance(value, list):
+                return value, None
+        if not raw:
+            return [], None
+    return None, "model_asset_manifest_invalid:expected_list_or_assets"
+
+
+def _find_asset_entry(asset_map, identifier=None, object_id=None, node_id=None, figure=None):
+    entries = asset_map.get("entries") or []
+    if identifier is not None:
+        for entry in entries:
+            if entry.get("asset_id") == identifier or entry.get("object_id") == identifier:
+                return entry
+    if object_id is not None:
+        for entry in entries:
+            if entry.get("object_id") == object_id or entry.get("asset_id") == object_id:
+                return entry
+    if node_id is not None and figure is not None:
+        found_object = None
+        for panel in figure.get("panels") or []:
+            for node in panel.get("nodes") or []:
+                if node.get("node_id") == node_id:
+                    found_object = node.get("object_id")
+                    break
+            if found_object:
+                break
+        if found_object is not None:
+            for entry in entries:
+                if entry.get("object_id") == found_object:
+                    return entry
+    return None
+
+
+def _prepare_model_assets(case, asset_map, out_dir, explicit_dir, capability):
+    """Validate and register runtime-generated asset PNGs.
+
+    Accepted assets are copied under ``OUT/figures/assets/model/<figure_id>/``
+    and mapped to the node slot of their declared asset/object id.  Every
+    failure is collected as a limit and makes the caller use the pure vector
+    renderer instead of silently dropping an asset or crashing.
+    """
+    state = {
+        "requested": bool(explicit_dir),
+        "found_any": False,
+        "dir": None,
+        "checked_dirs": [],
+        "manifest": None,
+        "accepted": False,
+        "rejection_reason": None,
+        "entries": [],
+        "errors": [],
+        "calls": [],
+        "by_figure": {},
+    }
+    asset_dir, checked = _model_asset_dir(explicit_dir)
+    state["checked_dirs"] = checked
+    if asset_dir is None:
+        if explicit_dir:
+            state["dir"] = str(pathlib.Path(str(explicit_dir)).expanduser())
+            state["errors"].append("model_asset_missing_dir:%s" % state["dir"])
+        return state
+
+    state["dir"] = str(asset_dir)
+    state["found_any"] = True
+    manifest_path = None
+    for name in MODEL_ASSET_MANIFEST_NAMES:
+        candidate = asset_dir / name
+        if candidate.is_file():
+            manifest_path = candidate
+            break
+    raw_entries = []
+    if manifest_path is not None:
+        state["manifest"] = str(manifest_path)
+        raw_entries, error = _manifest_entries(manifest_path)
+        if error:
+            state["errors"].append(error)
+            raw_entries = []
+        elif not raw_entries:
+            state["errors"].append("model_asset_missing:manifest_empty")
+    else:
+        for figure in case["figures"]:
+            figure_id = figure["figure_id"]
+            figure_dir = asset_dir / figure_id
+            if not figure_dir.is_dir():
+                continue
+            for png in sorted(figure_dir.glob("*.png")):
+                raw_entries.append(
+                    {
+                        "figure_id": figure_id,
+                        "asset_id": png.stem,
+                        "png": "%s/%s" % (figure_id, png.name),
+                        "_auto_discovered": True,
+                    }
+                )
+        if not raw_entries:
+            state["errors"].append("model_asset_missing:no_assets_found")
+
+    figures_by_id = {figure["figure_id"]: figure for figure in case["figures"]}
+    seen_slots = {}
+    for index, raw in enumerate(raw_entries, start=1):
+        row = {
+            "call_index": index,
+            "attempt": 1,
+            "status": "rejected",
+            "figure_id": None,
+            "asset_id": None,
+            "object_id": None,
+            "node_ids": [],
+            "source_path": None,
+            "output_path": None,
+            "saved_path": None,
+            "href": None,
+            "sha256": None,
+            "declared_sha256": None,
+            "hash_match": None,
+            "bytes": None,
+        }
+        if not isinstance(raw, dict):
+            state["errors"].append("model_asset_manifest_entry_invalid:%d" % index)
+            row["reason"] = "model_asset_manifest_entry_invalid"
+            state["calls"].append(row)
+            continue
+        figure_id = raw.get("figure_id") or raw.get("figure")
+        raw_path_value = raw.get("png") or raw.get("path") or raw.get("file") or raw.get("source_path") or raw.get("source")
+        if not figure_id and raw_path_value:
+            parts = pathlib.Path(str(raw_path_value)).parts
+            if len(parts) >= 2:
+                figure_id = parts[-2]
+        figure_id = str(figure_id) if figure_id is not None else None
+        row["figure_id"] = figure_id
+        figure = figures_by_id.get(figure_id)
+        if figure is None:
+            state["errors"].append("model_asset_unknown_figure:%s" % figure_id)
+            row["reason"] = "model_asset_unknown_figure"
+            state["calls"].append(row)
+            continue
+
+        identifier = raw.get("asset_id") or raw.get("asset") or raw.get("id")
+        object_id = raw.get("object_id") or raw.get("object")
+        node_id = raw.get("node_id") or raw.get("node")
+        if identifier is None and object_id is None and node_id is None and raw_path_value:
+            identifier = pathlib.Path(str(raw_path_value)).stem
+        if identifier is not None:
+            identifier = str(identifier)
+        if object_id is not None:
+            object_id = str(object_id)
+        if node_id is not None:
+            node_id = str(node_id)
+        asset_entry = _find_asset_entry(asset_map, identifier, object_id, node_id, figure)
+        if asset_entry is None:
+            state["errors"].append("model_asset_unknown_asset:%s/%s" % (figure_id, identifier or object_id or node_id))
+            row["reason"] = "model_asset_unknown_asset"
+            state["calls"].append(row)
+            continue
+        canonical_asset_id = asset_entry.get("asset_id")
+        canonical_object_id = asset_entry.get("object_id")
+        row["asset_id"] = canonical_asset_id
+        row["object_id"] = canonical_object_id
+        occurrences = [
+            occurrence
+            for occurrence in asset_entry.get("occurrences") or []
+            if occurrence.get("figure_id") == figure_id
+        ]
+        if node_id:
+            occurrences = [occurrence for occurrence in occurrences if occurrence.get("node_id") == node_id]
+        node_ids = [occurrence.get("node_id") for occurrence in occurrences if occurrence.get("node_id")]
+        if not node_ids:
+            state["errors"].append("model_asset_no_slot:%s/%s" % (figure_id, canonical_asset_id))
+            row["reason"] = "model_asset_no_slot"
+            state["calls"].append(row)
+            continue
+        row["node_ids"] = node_ids
+
+        if raw_path_value:
+            source = pathlib.Path(str(raw_path_value)).expanduser()
+            if not source.is_absolute():
+                candidate = asset_dir / source
+                if not candidate.exists():
+                    alternative = asset_dir / str(figure_id) / source
+                    if alternative.exists():
+                        candidate = alternative
+                source = candidate
+        else:
+            candidates = [
+                asset_dir / str(figure_id) / ("%s.png" % name)
+                for name in dict.fromkeys([canonical_asset_id, identifier, canonical_object_id, node_id])
+                if name
+            ]
+            source = next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
+        row["source_path"] = str(source)
+        if not source.is_file():
+            state["errors"].append("model_asset_missing:%s/%s" % (figure_id, canonical_asset_id))
+            row["status"] = "missing"
+            row["reason"] = "model_asset_missing"
+            state["calls"].append(row)
+            continue
+        raw_bytes = source.read_bytes()
+        if len(raw_bytes) < 33 or raw_bytes[:8] != PNG_SIGNATURE or raw_bytes[12:16] != b"IHDR":
+            state["errors"].append("model_asset_invalid_png:%s/%s" % (figure_id, canonical_asset_id))
+            row["reason"] = "model_asset_invalid_png"
+            state["calls"].append(row)
+            continue
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        declared_sha = raw.get("sha256") or raw.get("expected_sha256") or raw.get("asset_sha256")
+        if declared_sha is not None:
+            declared_sha = str(declared_sha).strip().lower()
+        row["sha256"] = actual_sha
+        row["declared_sha256"] = declared_sha
+        row["hash_match"] = True if declared_sha is None else (declared_sha == actual_sha)
+        row["bytes"] = len(raw_bytes)
+        if declared_sha is not None and declared_sha != actual_sha:
+            state["errors"].append("model_asset_hash_mismatch:%s/%s" % (figure_id, canonical_asset_id))
+            row["reason"] = "model_asset_hash_mismatch"
+            state["calls"].append(row)
+            continue
+        slot_key = (figure_id, canonical_asset_id, tuple(node_ids))
+        if slot_key in seen_slots:
+            state["errors"].append("model_asset_duplicate:%s/%s" % (figure_id, canonical_asset_id))
+            row["reason"] = "model_asset_duplicate"
+            state["calls"].append(row)
+            continue
+        seen_slots[slot_key] = True
+        row["status"] = "accepted"
+        row["reason"] = "ok"
+        tool_name = raw.get("tool") or raw.get("tool_name") or capability.get("tool") or "undeclared"
+        row["tool"] = str(tool_name)
+        row["tool_name"] = str(tool_name)
+        call_index = raw.get("call_index")
+        if call_index is None:
+            call_index = raw.get("call_seq")
+        if call_index is None:
+            call_index = index
+        row["call_index"] = call_index
+        row["call_seq"] = call_index
+        try:
+            row["attempt"] = int(raw.get("attempt") or 1)
+        except (TypeError, ValueError):
+            row["attempt"] = 1
+        row["tool_attested"] = bool(
+            capability.get("mode") == "agent_tool"
+            or raw.get("tool")
+            or raw.get("tool_name")
+            or raw.get("call_index") is not None
+            or raw.get("call_seq") is not None
+            or raw.get("executed") is True
+        )
+        row["out_name"] = _safe_asset_filename(canonical_asset_id)
+        row["href"] = "assets/model/%s/%s" % (figure_id, row["out_name"])
+        row["output_path"] = "figures/%s" % row["href"]
+        state["calls"].append(row)
+
+    if state["errors"]:
+        state["accepted"] = False
+        state["rejection_reason"] = state["errors"][0]
+        for row in state["calls"]:
+            if row.get("status") == "accepted":
+                row["status"] = "rejected"
+                row["reason"] = "set_rejected_due_to_other_asset_error"
+        return state
+
+    # All entries passed validation: copy each PNG to OUT/figures/assets/model/.
+    for row in state["calls"]:
+        target = out_dir / "figures" / row["href"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(pathlib.Path(row["source_path"]).read_bytes())
+        row["saved_path"] = str(target)
+        row["path"] = str(target)
+        by_figure = state["by_figure"].setdefault(row["figure_id"], {})
+        for node_id in row["node_ids"]:
+            by_figure[node_id] = {
+                "href": row["href"],
+                "path": str(target),
+                "asset_id": row["asset_id"],
+                "object_id": row["object_id"],
+                "sha256": row["sha256"],
+                "node_ids": list(row["node_ids"]),
+            }
+            by_figure[row["object_id"]] = by_figure[node_id]
+    state["accepted"] = bool(state["calls"])
+    if not state["accepted"]:
+        state["errors"].append("model_asset_missing:no_valid_assets")
+        state["rejection_reason"] = state["errors"][-1]
+    return state
+
+
+def _write_model_asset_figures(case, style, symbol_by_object, figures_dir, want_png, limits, by_figure):
+    """Write vector-layout SVGs that embed validated model assets as <image> slots."""
+    canvas = spec.canvas_of(case)
+    png_sources = {}
+    for figure in case["figures"]:
+        figure_id = figure["figure_id"]
+        plan = layout_engine.build_figure(
+            figure, case, style, symbol_by_object, model_assets=by_figure.get(figure_id)
+        )
+        svg_text = svg_writer.render_svg(plan, style)
+        svg_path = figures_dir / ("%s.svg" % figure_id)
+        svg_path.write_text(svg_text, encoding="utf-8")
+        if not want_png:
+            continue
+        target = figures_dir / ("%s.png" % figure_id)
+        used = png_writer.rasterize_svg(svg_path, target, canvas["width_px"], canvas["height_px"])
+        if used and target.exists():
+            png_sources[figure_id] = "svg_render_%s" % used
+            continue
+        try:
+            png_writer.write_png(plan, style, target)
+            png_sources[figure_id] = "vector_png_writer_with_model_assets"
+        except png_writer.PreviewUnavailable as exc:
+            note = "png_preview_unavailable:%s" % exc
+            if note not in limits:
+                limits.append(note)
+            png_sources[figure_id] = None
+    return png_sources
+
+
+def _public_model_asset_state(state):
+    return {
+        "requested": bool(state.get("requested")),
+        "found_any": bool(state.get("found_any")),
+        "dir": state.get("dir"),
+        "checked_dirs": state.get("checked_dirs") or [],
+        "manifest": state.get("manifest"),
+        "accepted": bool(state.get("accepted")),
+        "rejection_reason": state.get("rejection_reason"),
+        "errors": state.get("errors") or [],
+        "entries": state.get("entries") or [
+            {
+                key: value
+                for key, value in row.items()
+                if key not in ("out_name", "tool_attested")
+            }
+            for row in state.get("calls") or []
+        ],
+        "calls": [
+            {
+                key: value
+                for key, value in row.items()
+                if key not in ("out_name", "tool_attested")
+            }
+            for row in state.get("calls") or []
+        ],
+    }
+
+
+def _model_calls_from_assets(state):
+    rows = []
+    for row in state.get("calls") or []:
+        item = {
+            "figure_id": row.get("figure_id"),
+            "asset_id": row.get("asset_id"),
+            "object_id": row.get("object_id"),
+            "node_ids": list(row.get("node_ids") or []),
+            "tool": row.get("tool") or "undeclared",
+            "tool_name": row.get("tool_name") or row.get("tool") or "undeclared",
+            "call_index": row.get("call_index"),
+            "call_seq": row.get("call_seq", row.get("call_index")),
+            "attempt": row.get("attempt", 1),
+            "saved_path": row.get("saved_path"),
+            "path": row.get("saved_path"),
+            "output_path": row.get("output_path"),
+            "source_path": row.get("source_path"),
+            "href": row.get("href"),
+            "sha256": row.get("sha256"),
+            "declared_sha256": row.get("declared_sha256"),
+            "hash_match": row.get("hash_match"),
+            "bytes": row.get("bytes"),
+            "status": row.get("status"),
+            "reason": row.get("reason"),
+        }
+        if row.get("tool_attested"):
+            item["tool_attested"] = True
+        rows.append(item)
+    return rows
+
+
 def render(
     case_path,
     out_dir,
@@ -483,6 +905,8 @@ def render(
     frozen=None,
     freeze_to=None,
     generator=None,
+    model_dir=None,
+    model_assets=None,
 ):
     case = spec.load_case(case_path)
     snapshot = spec.load_frozen_snapshot(frozen) if frozen else None
@@ -511,6 +935,9 @@ def render(
     fallback_reason = None
     model_calls = []
     model_gate = None
+    external_model_artifact = False
+    external_info = None
+    external_requested = bool(model_dir) and mode != "vector"
     model_retry = {
         "attempted": False,
         "status": "not_needed",
@@ -520,15 +947,74 @@ def render(
     }
 
     capability = capabilities.probe(resources)
-    if mode != "model" and not capability["available"]:
+    model_asset_state = _prepare_model_assets(case, asset_map, out_dir, model_assets, capability)
+    use_model_assets = model_asset_state["requested"] or model_asset_state["found_any"]
+    model_asset_embedding = False
+    model_asset_png_sources = {}
+    if external_requested:
+        source_dir = pathlib.Path(model_dir).expanduser()
+        external_rows = []
+        missing = []
+        for figure in case["figures"]:
+            figure_id = figure["figure_id"]
+            source = source_dir / ("%s.svg" % figure_id)
+            if not source.is_file():
+                missing.append(figure_id)
+                external_rows.append({"figure_id": figure_id, "source": str(source), "present": False})
+                continue
+            target = figures_dir / ("%s.svg" % figure_id)
+            target.write_bytes(source.read_bytes())
+            raw_bytes = target.read_bytes()
+            external_rows.append(
+                {
+                    "figure_id": figure_id,
+                    "source": str(source),
+                    "present": True,
+                    "copied_to": str(target),
+                    "bytes": len(raw_bytes),
+                    "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                }
+            )
+        external_info = {
+            "dir": str(source_dir),
+            "requested": True,
+            "figures": external_rows,
+            "missing": missing,
+            "accepted": not missing,
+        }
+        if missing:
+            backend = "vector_fallback"
+            fallback_reason = "external_model_artifact_missing:%s" % ",".join(missing)
+            limits.append("external_model_artifact_missing:%s" % ",".join(missing))
+        else:
+            backend = "model"
+            external_model_artifact = True
+        limits.append("external_model_artifact_input:%s" % source_dir)
+    elif mode != "vector" and use_model_assets:
+        model_calls = _model_calls_from_assets(model_asset_state)
+        if model_asset_state["accepted"]:
+            backend = "model"
+            model_asset_embedding = True
+        else:
+            backend = "vector_fallback"
+            errors = model_asset_state["errors"] or ["model_asset_invalid:unknown"]
+            for error in errors:
+                if error not in limits:
+                    limits.append(error)
+            fallback_reason = "model_asset_invalid:%s" % ";".join(errors[:2])
+    elif mode != "model" and not capability["available"]:
         backend = "vector_fallback"
         fallback_reason = "no_image_tool:%s" % capability["reason"]
         limits.append("model_backend_unavailable:%s" % capability["reason"])
-    if mode == "model":
+    if mode == "model" and not external_requested and not use_model_assets:
         if not capability["available"]:
             backend = "vector_fallback"
             fallback_reason = "no_image_tool:%s" % capability["reason"]
             limits.append("model_backend_unavailable:%s" % capability["reason"])
+        elif capability.get("mode") == "agent_tool" and not generator:
+            backend = "vector_fallback"
+            fallback_reason = "agent_tool_not_invoked:no_model_assets"
+            limits.append("agent_tool_requires_runtime_assets:%s" % capability.get("tool"))
         else:
             try:
                 for figure in case["figures"]:
@@ -553,7 +1039,65 @@ def render(
                 if "timeout" in str(exc).lower():
                     limits.append("model_call_timeout:%s" % exc)
 
-    if backend == "model":
+    if backend == "model" and model_asset_embedding:
+        model_asset_png_sources = _write_model_asset_figures(
+            case, style, symbol_by_object, figures_dir, want_png, limits, model_asset_state["by_figure"]
+        )
+
+    if backend == "model" and external_model_artifact:
+        mismatches = _model_mismatches(case, figures_dir)
+        if mismatches:
+            model_retry["attempted"] = True
+            model_retry["mismatches_first"] = mismatches
+            model_retry["retry_figures"] = sorted(mismatches)
+            model_retry["mismatches_after"] = mismatches
+            model_retry["status"] = "failed_external_artifact"
+            detail = "; ".join(
+                "%s:%s" % (figure_id, " | ".join(items[:2]))
+                for figure_id, items in sorted(mismatches.items())
+            )
+            malformed = sorted(
+                figure_id
+                for figure_id, items in mismatches.items()
+                if any(str(item).startswith("malformed_svg") for item in items)
+            )
+            backend = "vector_fallback"
+            external_info["accepted"] = False
+            external_info["rejection_reason"] = "structure_validation_failed"
+            if malformed:
+                limits.append("external_model_output_malformed")
+            fallback_reason = (
+                "external_model_output_malformed:%s" % detail
+                if malformed and len(malformed) == len(mismatches)
+                else "external_model_output_failed_structure:%s" % detail
+            )
+            limits.append("external_model_output_rejected")
+        else:
+            model_retry["status"] = "not_needed"
+    elif backend == "model" and model_asset_embedding:
+        mismatches = _model_mismatches(case, figures_dir)
+        if mismatches:
+            model_retry["attempted"] = True
+            model_retry["mismatches_first"] = mismatches
+            model_retry["retry_figures"] = sorted(mismatches)
+            model_retry["mismatches_after"] = mismatches
+            model_retry["status"] = "failed_asset_embedding"
+            detail = "; ".join(
+                "%s:%s" % (figure_id, " | ".join(items[:2]))
+                for figure_id, items in sorted(mismatches.items())
+            )
+            backend = "vector_fallback"
+            model_asset_embedding = False
+            model_asset_state["accepted"] = False
+            model_asset_state["rejection_reason"] = "model_asset_structure_mismatch"
+            for call in model_calls:
+                if call.get("status") == "accepted":
+                    call["status"] = "rejected_structure"
+            fallback_reason = "model_asset_structure_mismatch:%s" % detail
+            limits.append("model_asset_output_rejected")
+        else:
+            model_retry["status"] = "not_needed"
+    elif backend == "model":
         mismatches = _model_mismatches(case, figures_dir)
         if mismatches:
             model_retry["attempted"] = True
@@ -613,7 +1157,44 @@ def render(
         else:
             model_retry["status"] = "not_needed"
 
-    if backend == "model":
+    if backend == "model" and model_asset_embedding:
+        figure_reports = _model_reports(case, figures_dir, limits)
+        if len(figure_reports) != len(case["figures"]):
+            backend = "vector_fallback"
+            model_asset_embedding = False
+            model_asset_state["accepted"] = False
+            model_asset_state["rejection_reason"] = "model_output_incomplete"
+            for call in model_calls:
+                if call.get("status") == "accepted":
+                    call["status"] = "rejected_incomplete"
+            fallback_reason = "model_output_incomplete:%d/%d" % (len(figure_reports), len(case["figures"]))
+            limits.append("model_backend_unavailable:" + fallback_reason)
+            figure_reports = _write_vector_figures(case, style, symbol_by_object, figures_dir, want_png, limits)
+        else:
+            assets_by_figure = {}
+            for row in model_calls:
+                if row.get("status") == "accepted":
+                    assets_by_figure.setdefault(row.get("figure_id"), []).append(
+                        {
+                            "asset_id": row.get("asset_id"),
+                            "object_id": row.get("object_id"),
+                            "node_ids": row.get("node_ids") or [],
+                            "href": row.get("href"),
+                            "output_path": row.get("output_path"),
+                            "saved_path": row.get("saved_path"),
+                            "sha256": row.get("sha256"),
+                            "bytes": row.get("bytes"),
+                            "tool": row.get("tool"),
+                            "call_index": row.get("call_index"),
+                        }
+                    )
+            for report in figure_reports:
+                fid = report.get("figure_id")
+                report["producer"] = "model_asset_embedding" if fid in model_asset_state["by_figure"] else "vector"
+                if model_asset_png_sources.get(fid):
+                    report["png_source"] = model_asset_png_sources[fid]
+                report["model_assets"] = assets_by_figure.get(fid) or []
+    elif backend == "model":
         figure_reports = _model_reports(case, figures_dir, limits)
         if len(figure_reports) != len(case["figures"]):
             backend = "vector_fallback"
@@ -624,6 +1205,9 @@ def render(
         figure_reports = _write_vector_figures(case, style, symbol_by_object, figures_dir, want_png, limits)
 
     if backend == "model":
+        # Persist layout signatures before the style gate so the same
+        # invariants/layout_signature checks run for every backend.
+        _update_invariants_layout(out_dir, invariants, figure_reports)
         # The model output is only kept if it survives the same per-figure checks as
         # the vector path; otherwise the run degrades instead of shipping an
         # unverified figure.
@@ -642,8 +1226,23 @@ def render(
         report = style_check.check(case_path, out_dir)
         model_gate = {"status": report["status"], "failed": report["summary"]["failed_names"]}
         if report["status"] != "pass":
+            if model_asset_embedding:
+                model_asset_state["accepted"] = False
+                model_asset_state["rejection_reason"] = "style_check_failed"
+                for call in model_calls:
+                    if call.get("status") == "accepted":
+                        call["status"] = "rejected_style_check"
+                fallback_reason = "model_asset_output_failed_checks:%d" % report["summary"]["failed"]
+                limits.append("model_asset_output_rejected")
+                model_asset_embedding = False
+            elif external_model_artifact:
+                external_info["accepted"] = False
+                external_info["rejection_reason"] = "style_check_failed"
+                fallback_reason = "external_model_output_failed_checks:%d" % report["summary"]["failed"]
+                limits.append("external_model_output_rejected")
+            else:
+                fallback_reason = "model_output_failed_checks:%d" % report["summary"]["failed"]
             backend = "vector_fallback"
-            fallback_reason = "model_output_failed_checks:%d" % report["summary"]["failed"]
             limits.append("model_output_failed_checks:%s" % ",".join(report["summary"]["failed_names"][:5]))
             figure_reports = _write_vector_figures(case, style, symbol_by_object, figures_dir, want_png, limits)
 
@@ -721,8 +1320,14 @@ def render(
                 },
             }
 
-    if backend == "vector_fallback":
+    if model_asset_embedding and backend == "model":
+        degradation_path = (
+            "agent_tool_model_asset_svg" if capability.get("mode") == "agent_tool" else "model_asset_svg"
+        )
+    elif backend == "vector_fallback":
         degradation_path = "svg_text_layer_composition"
+    elif backend == "model" and external_model_artifact:
+        degradation_path = "external_image_model_svg"
     elif backend == "model":
         degradation_path = "image_model_svg"
     else:
@@ -732,41 +1337,120 @@ def render(
     if freeze_to:
         frozen_note = spec.write_frozen_snapshot(freeze_to, style, asset_map, invariants)
 
-    if backend == "model":
-        model_execution_kind = "controlled_stub_generator" if generator else "managed_image_tool"
+    if backend == "model" and model_asset_embedding:
+        model_execution_kind = (
+            "agent_tool_asset_embedding" if capability.get("mode") == "agent_tool" else "model_asset_embedding"
+        )
+    elif backend == "model" and external_model_artifact:
+        model_execution_kind = "external_model_artifact"
+    elif backend == "model":
+        model_execution_kind = "generator_override" if generator else "managed_image_tool"
     else:
         model_execution_kind = "vector_fallback"
-    model_tool_invoked = bool(model_calls)
-    image_model_executed = bool(backend == "model" and model_calls and not generator)
+    accepted_calls = [call for call in model_calls if call.get("status", "accepted") == "accepted"]
+    model_assets_embedded = bool(backend == "model" and model_asset_embedding and accepted_calls)
+    # Supplied model assets are embedded and validated, not generated by a runtime tool.
+    # Only calls without an asset_id come from an actual runtime/CLI tool invocation.
+    runtime_tool_calls = [call for call in model_calls if "asset_id" not in call]
+    model_tool_invoked = bool(runtime_tool_calls and not external_model_artifact)
+    image_model_executed = bool(
+        backend == "model"
+        and runtime_tool_calls
+        and not generator
+        and not external_model_artifact
+        and not model_asset_embedding
+    )
+    if model_assets_embedded:
+        model_execution_status = "not_executed_assets_supplied"
+    elif backend == "model" and external_model_artifact:
+        model_execution_status = "not_executed_artifact_imported"
+    elif backend == "model" and image_model_executed:
+        model_execution_status = "executed"
+    elif backend == "model" and generator:
+        model_execution_status = "not_executed_controlled_generator"
+    elif backend == "model":
+        model_execution_status = "not_executed"
+    else:
+        model_execution_status = "not_executed_vector_fallback"
+    image_model_calls = []
+    for call in model_calls:
+        if "asset_id" in call:
+            image_model_calls.append(
+                {
+                    "figure_id": call.get("figure_id"),
+                    "attempt": call.get("attempt"),
+                    "asset_id": call.get("asset_id"),
+                    "object_id": call.get("object_id"),
+                    "node_ids": call.get("node_ids") or [],
+                    "tool": call.get("tool"),
+                    "call_index": call.get("call_index"),
+                    "saved_path": call.get("saved_path"),
+                    "sha256": call.get("sha256"),
+                    "bytes": call.get("bytes"),
+                    "status": call.get("status"),
+                }
+            )
+        else:
+            image_model_calls.append(
+                {
+                    "figure_id": call.get("figure_id"),
+                    "attempt": call.get("attempt"),
+                    "output_bytes": call.get("output_bytes"),
+                    "output_sha256": call.get("output_sha256"),
+                }
+            )
     image_model = {
         "executed": image_model_executed,
         "tool_invoked": model_tool_invoked,
+        "assets_embedded": model_assets_embedded,
+        "execution_status": model_execution_status,
         "execution_kind": model_execution_kind,
         "tool": capability.get("tool"),
+        "tool_mode": capability.get("mode"),
         "tool_key": capability.get("key"),
         "tool_version": capability.get("version"),
         "model": capability.get("model"),
         "source": capability.get("source"),
         "capability_reason": capability.get("reason"),
-        "calls": [
-            {
-                "figure_id": call.get("figure_id"),
-                "attempt": call.get("attempt"),
-                "output_bytes": call.get("output_bytes"),
-                "output_sha256": call.get("output_sha256"),
-            }
-            for call in model_calls
-        ],
+        "calls": image_model_calls,
         "note": (
-            "real image tool executed"
-            if image_model_executed
+            "model asset PNGs supplied externally, embedded as symbol slots and validated; runtime image tool not invoked"
+            if model_assets_embedded
             else (
-                "controlled stub generator only; not a real image model"
-                if model_tool_invoked
-                else "image model not executed; vector renderer used"
+                "external image-model artefact imported and validated"
+                if backend == "model" and external_model_artifact
+                else (
+                    "image tool executed"
+                    if image_model_executed
+                    else (
+                        "deterministic generator override executed"
+                        if model_tool_invoked
+                        else "vector renderer used; no image model executed"
+                    )
+                )
             )
         ),
     }
+    model_assets_info = _public_model_asset_state(model_asset_state)
+    model_calls_payload = {
+        "schema_version": "1.0",
+        "case_id": case["case_id"],
+        "backend": backend,
+        "execution_kind": model_execution_kind,
+        "tool": capability.get("tool") or (accepted_calls[0].get("tool") if accepted_calls else None),
+        "tool_mode": capability.get("mode"),
+        "image_model_executed": image_model_executed,
+        "model_tool_invoked": model_tool_invoked,
+        "model_assets_embedded": model_assets_embedded,
+        "model_execution_status": model_execution_status,
+        "call_count": len(model_calls),
+        "accepted_count": len(accepted_calls),
+        "calls": model_calls,
+        "model_calls": model_calls,
+    }
+    model_calls_text = json.dumps(model_calls_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    (out_dir / "model_calls.json").write_text(model_calls_text, encoding="utf-8")
+    model_calls_sha256 = hashlib.sha256(model_calls_text.encode("utf-8")).hexdigest()
     manifest = {
         "case_id": case["case_id"],
         "backend": backend,
@@ -774,9 +1458,14 @@ def render(
         "degradation_path": degradation_path,
         "degradation_backend": backend,
         "generator_override": bool(generator),
+        "external_model_artifact": bool(backend == "model" and external_model_artifact),
+        "external_model_artifacts": external_info,
         "model_execution_kind": model_execution_kind,
         "image_model_executed": image_model_executed,
         "model_tool_invoked": model_tool_invoked,
+        "model_assets_embedded": model_assets_embedded,
+        "model_execution_status": model_execution_status,
+        "model_asset_embedding": model_assets_embedded,
         "image_model": image_model,
         "mode": mode,
         "seed": seed,
@@ -795,12 +1484,22 @@ def render(
         "frozen_layout_checks": frozen_layout_checks,
         "capability": capability,
         "model_calls": model_calls,
+        "model_calls_file": "model_calls.json",
+        "model_calls_sha256": model_calls_sha256,
+        "model_assets": model_assets_info,
         "model_retry": model_retry,
         "model_gate": model_gate,
         "figures": figure_reports,
         "limits": limits,
         "font_fallback_chain": style["font_family"],
-        "artefacts": ["invariants.json", "invariant.json", "asset_map.json", "style.json", "manifest.json"],
+        "artefacts": [
+            "invariants.json",
+            "invariant.json",
+            "asset_map.json",
+            "style.json",
+            "manifest.json",
+            "model_calls.json",
+        ],
     }
     spec.write_json(out_dir / "manifest.json", manifest)
 
@@ -818,6 +1517,16 @@ def main(argv=None):
     parser.add_argument("--freeze", default=None, help="write the confirmed series snapshot here")
     parser.add_argument("--frozen", default=None, help="reuse a previously confirmed snapshot")
     parser.add_argument("--generator", default=None, help="override the generator command for the model path")
+    parser.add_argument(
+        "--model-dir",
+        default=None,
+        help="directory holding externally generated <figure_id>.svg artefacts to validate before acceptance",
+    )
+    parser.add_argument(
+        "--model-assets",
+        default=None,
+        help="directory holding runtime image-tool PNG assets (<figure_id>/<asset_id>.png or manifest)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -832,6 +1541,8 @@ def main(argv=None):
             frozen=args.frozen,
             freeze_to=args.freeze,
             generator=args.generator,
+            model_dir=args.model_dir,
+            model_assets=args.model_assets,
         )
     except spec.SpecError as exc:
         print(json.dumps({"status": "spec_error", "message": str(exc)}, ensure_ascii=False))
